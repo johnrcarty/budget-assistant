@@ -131,8 +131,17 @@ def issue_login(request, user):
 
 
 def current_user(request: Request):
+    from .mcp_server import INTERNAL_ACTOR
+
     app = request.app
     with connect(app.state.db_path) as db:
+        actor = request.scope.get(INTERNAL_ACTOR)
+        if actor is not None:
+            user_id, household_id = actor
+            user = user_from_db(db, user_id)
+            if not user or user['household_id'] != household_id:
+                raise HTTPException(401, 'MCP token no longer has access to this household')
+            return dict(user) | {'is_admin': False}
         if app.state.auth_mode == 'ingress' and trusted_ingress(request):
             ingress_id = request.headers.get('X-Remote-User-Id')
             if ingress_id and len(ingress_id) <= 128:
@@ -386,6 +395,9 @@ async def scheduled_sync(app):
 
 
 def create_app(data_dir: str | Path | None = None, *, today=None) -> FastAPI:
+    from .mcp_server import make_session_manager, register_mcp_route
+    from .mcp_tokens import register_token_routes
+
     folder = Path(data_dir or os.getenv('BUDGET_DATA_DIR', str(Path(__file__).resolve().parent.parent / 'data')))
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(folder, 0o700)
@@ -401,15 +413,17 @@ def create_app(data_dir: str | Path | None = None, *, today=None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(application):
-        task = asyncio.create_task(scheduled_sync(application))
-        try:
-            yield
-        finally:
-            task.cancel()
+        application.state.mcp_sessions = make_session_manager(application)
+        async with application.state.mcp_sessions.run():
+            task = asyncio.create_task(scheduled_sync(application))
             try:
-                await task
-            except asyncio.CancelledError:
-                pass
+                yield
+            finally:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
 
     app = FastAPI(title='Budget Assistant', lifespan=lifespan)
     app.state.db_path = db_path
@@ -423,6 +437,8 @@ def create_app(data_dir: str | Path | None = None, *, today=None) -> FastAPI:
     app.state.login_attempts = defaultdict(deque)
     from . import documents
     documents.install(app, current_user, admin_user)
+    register_token_routes(app, current_user)
+    register_mcp_route(app)
 
     @app.middleware('http')
     async def response_headers(request, call_next):

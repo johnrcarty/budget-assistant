@@ -19,6 +19,7 @@ FILES = (
     'backend/student_loans.py',
     'backend/bank_handlers.py',
     'backend/documents.py',
+    'backend/mcp_server.py', 'backend/mcp_tokens.py', 'backend/mcp_tools.py',
     'frontend/index.html', 'frontend/package.json', 'frontend/package-lock.json',
     'frontend/vite.config.js',
     'scripts/run.sh', 'scripts/launch.py',
