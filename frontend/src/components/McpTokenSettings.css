@@ -1,0 +1,35 @@
+.mcp-token-settings,
+.mcp-token-settings .member-row > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mcp-token-form,
+.mcp-token-reveal {
+  display: grid;
+  gap: 12px;
+}
+
+.mcp-token-reveal {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  font-size: 13px;
+}
+
+.mcp-token-reveal p {
+  margin: 0;
+}
+
+.mcp-token-list {
+  margin-top: 20px;
+}
+
+.mcp-token-list h3 {
+  margin-bottom: 10px;
+}
+
+.mcp-token-list .member-list {
+  padding: 0;
+  margin: 0;
+}

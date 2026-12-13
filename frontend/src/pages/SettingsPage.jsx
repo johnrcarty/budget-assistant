@@ -13,6 +13,7 @@ import {
 import { Button } from "../components/ui.jsx";
 import HouseholdSettings from "../components/HouseholdSettings.jsx";
 import DocumentInbox from "../components/DocumentInbox.jsx";
+import McpTokenSettings from "../components/McpTokenSettings.jsx";
 export default function SettingsPage({
   demo,
   localAuth,
@@ -190,6 +191,7 @@ export default function SettingsPage({
           Only household bill summaries are exposed to Home Assistant.
         </div>
       </section>
+      {!demo && <McpTokenSettings key={user.id} />}
       <HouseholdSettings
         user={user}
         localAuth={localAuth}

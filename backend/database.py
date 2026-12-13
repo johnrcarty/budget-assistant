@@ -163,6 +163,16 @@ CREATE TABLE IF NOT EXISTS machine_tokens (
     id INTEGER PRIMARY KEY, household_id INTEGER NOT NULL REFERENCES households(id),
     token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS mcp_tokens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    household_id INTEGER NOT NULL REFERENCES households(id),
+    label TEXT NOT NULL,
+    scope TEXT NOT NULL CHECK(scope IN ('household','personal')),
+    access TEXT NOT NULL CHECK(access IN ('read','write')),
+    token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_tokens_owner ON mcp_tokens(user_id,household_id,id);
 CREATE TABLE IF NOT EXISTS income_sources (
     id INTEGER PRIMARY KEY, household_id INTEGER NOT NULL REFERENCES households(id),
     owner_id INTEGER NOT NULL, scope TEXT NOT NULL CHECK(scope IN ('household','personal')),
