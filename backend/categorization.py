@@ -67,6 +67,7 @@ def rule_payload(db, identity, row, month):
         WHERE i.household_id=? AND i.owner_id=? AND i.scope=? AND i.lineage_id=? ORDER BY i.month DESC,i.id DESC LIMIT 1''', (*identity, row['budget_item_lineage_id'])).fetchone()
     account = db.execute('SELECT name FROM accounts WHERE id=? AND household_id=? AND owner_id=? AND scope=?', (row['account_id'], *identity)).fetchone() if row['account_id'] else None
     return {key: row[key] for key in ('id', 'name', 'merchant_text', 'match_type', 'direction', 'account_id', 'priority', 'budget_item_lineage_id')} | {
+        'condition_mode': row['condition_mode'], 'extra_conditions': json.loads(row['extra_conditions']),
         'active': bool(row['active']), 'account_name': account['name'] if account else None,
         'budget_item_id': target['id'] if target else None,
         'target_name': display['name'] if display else None, 'target_group_name': display['group_name'] if display else None,
@@ -85,8 +86,10 @@ def create_rule(db, identity, payload, month):
     rule_account(db, identity, payload.account_id)
     lineage = rule_target(db, identity, payload.budget_item_id)
     priority = db.execute('SELECT COALESCE(MAX(priority),0)+1 n FROM categorization_rules WHERE household_id=? AND owner_id=? AND scope=?', identity).fetchone()['n']
-    rule_id = db.execute('''INSERT INTO categorization_rules(household_id,owner_id,scope,name,merchant_text,match_type,direction,account_id,budget_item_lineage_id,active,priority)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?)''', (*identity, payload.name, payload.merchant_text, payload.match_type, payload.direction, payload.account_id, lineage, int(payload.active), priority)).lastrowid
+    extras = json.dumps([condition.model_dump() for condition in payload.extra_conditions])
+    rule_id = db.execute('''INSERT INTO categorization_rules(household_id,owner_id,scope,name,merchant_text,match_type,direction,account_id,budget_item_lineage_id,active,priority,condition_mode,extra_conditions)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''', (*identity, payload.name, payload.merchant_text, payload.match_type,
+        payload.direction, payload.account_id, lineage, int(payload.active), priority, payload.condition_mode, extras)).lastrowid
     return rule_payload(db, identity, require_rule(db, identity, rule_id), month)
 
 
@@ -102,6 +105,8 @@ def update_rule(db, identity, rule_id, payload, month):
         updates['budget_item_lineage_id'] = rule_target(db, identity, updates.pop('budget_item_id'))
     if 'active' in updates:
         updates['active'] = int(updates['active'])
+    if 'extra_conditions' in updates:
+        updates['extra_conditions'] = json.dumps([condition.model_dump() for condition in payload.extra_conditions])
     if updates:
         db.execute('UPDATE categorization_rules SET ' + ','.join(f'{key}=?' for key in updates) + ' WHERE id=?', (*updates.values(), rule_id))
     return rule_payload(db, identity, require_rule(db, identity, rule_id), month)
@@ -118,7 +123,9 @@ def reorder_rules(db, identity, ids, month):
 
 
 def active_rules(db, identity):
-    return [dict(row) | {'needle': normalized(row['merchant_text'])} for row in db.execute('SELECT * FROM categorization_rules WHERE household_id=? AND owner_id=? AND scope=? AND active=1 ORDER BY priority,id', identity)]
+    return [dict(row) | {'terms': [(term['match_type'], normalized(term['merchant_text']))
+            for term in [row, *json.loads(row['extra_conditions'])]]} for row in db.execute(
+                'SELECT * FROM categorization_rules WHERE household_id=? AND owner_id=? AND scope=? AND active=1 ORDER BY priority,id', identity)]
 
 
 def transaction_row(db, identity, transaction_id):
@@ -144,8 +151,10 @@ def choose(db, identity, row, rules, cache):
             continue
         if rule['direction'] == 'inflow' and row['amount_cents'] <= 0:
             continue
-        match = rule['needle'] == description if rule['match_type'] == 'exact' else rule['needle'] in description
-        if not match:
+        matches = (needle == description if kind == 'exact' else needle in description
+                   for kind, needle in rule['terms'])
+        combine = any if rule['condition_mode'] == 'any' else all
+        if not combine(matches):
             continue
         key = rule['budget_item_lineage_id'], row['date'][:7]
         if key not in cache:
@@ -215,7 +224,8 @@ def preview_data(db, identity, month):
         if target:
             matches.append(entry | {'rule_id': rule['id'], 'rule_name': rule['name'], 'budget_item_id': target['id'], 'item_name': target['name'], 'group_name': target['group_name']})
         else:
-            skipped.append({key: entry[key] for key in ('transaction_id', 'description', 'date')} | {'reason': reason})
+            skipped.append({key: entry[key] for key in ('transaction_id', 'description', 'date')} |
+                           {'reason': reason, 'rule_name': rule['name'] if rule else None})
     # Bind the entire reviewed month and target/rule metadata. New imports,
     # explicit manual choices, or changed rules make this preview stale.
     fingerprint = hashlib.sha256(json.dumps({'transactions': [dict(row) for row in rows],

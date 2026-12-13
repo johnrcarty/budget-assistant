@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button, Field } from "./ui.jsx";
 import { money, monthLabel } from "../lib/format.js";
 
@@ -26,6 +26,13 @@ export default function CategorizationRuleForm({
       ? String(seed.category_id)
       : "";
   const [target, setTarget] = useState(initialTarget);
+  const [conditions, setConditions] = useState(() =>
+    (rule?.extra_conditions || []).map((condition, id) => ({
+      ...condition,
+      id,
+    })),
+  );
+  const nextConditionId = useRef(conditions.length);
   const unavailableTarget =
     rule && !availableItems.some((item) => item.id === rule.budget_item_id);
   const eligibleAccounts = accounts.filter(
@@ -45,6 +52,11 @@ export default function CategorizationRuleForm({
       name: values.name.trim(),
       merchant_text: values.merchant_text.trim(),
       match_type: values.match_type,
+      condition_mode: values.condition_mode || "all",
+      extra_conditions: conditions.map(({ id }) => ({
+        merchant_text: values[`merchant_${id}`].trim(),
+        match_type: values[`match_${id}`],
+      })),
       direction: values.direction,
       active: values.active === "on",
     };
@@ -113,6 +125,63 @@ export default function CategorizationRuleForm({
             </select>
           </Field>
         </div>
+        {conditions.length > 0 && (
+          <Field
+            label="Combine merchant conditions"
+            help="Account and direction must still match."
+          >
+            <select
+              name="condition_mode"
+              defaultValue={
+                rule?.extra_conditions?.length ? rule.condition_mode : "any"
+              }
+            >
+              <option value="any">Any condition (OR)</option>
+              <option value="all">All conditions (AND)</option>
+            </select>
+          </Field>
+        )}
+        {conditions.map(({ id, merchant_text, match_type }, index) => (
+          <div className="rule-extra-condition" key={id}>
+            <Field label={`Merchant text ${index + 2}`}>
+              <input
+                name={`merchant_${id}`}
+                required
+                maxLength={200}
+                defaultValue={merchant_text}
+              />
+            </Field>
+            <Field label={`Match for merchant text ${index + 2}`}>
+              <select name={`match_${id}`} defaultValue={match_type}>
+                <option value="contains">Contains this text</option>
+                <option value="exact">Exact description</option>
+              </select>
+            </Field>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() =>
+                setConditions(conditions.filter((row) => row.id !== id))
+              }
+            >
+              Remove condition {index + 2}
+            </Button>
+          </div>
+        ))}
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={conditions.length >= 9}
+          onClick={() => {
+            const id = nextConditionId.current++;
+            setConditions([
+              ...conditions,
+              { id, merchant_text: "", match_type: "contains" },
+            ]);
+          }}
+        >
+          Add merchant condition
+        </Button>
         <Field label="Account">
           <select name="account_id" defaultValue={rule?.account_id || ""}>
             <option value="">Any eligible account or manual entry</option>
@@ -159,6 +228,12 @@ export default function CategorizationRuleForm({
             ))}
           </select>
         </Field>
+        {unavailableTarget && target === initialTarget && (
+          <p className="rule-unavailable">
+            This rule can match, but cannot assign transactions this month.
+            Choose an available item, then preview existing transactions.
+          </p>
+        )}
         {!availableItems.length && !rule && (
           <p className="drawer-muted">
             Add a budget item to this month before creating a rule.

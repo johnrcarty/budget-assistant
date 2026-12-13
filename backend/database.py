@@ -129,6 +129,8 @@ CREATE TABLE IF NOT EXISTS transactions (
     UNIQUE(household_id,owner_id,scope,external_id)
 );
 CREATE TABLE IF NOT EXISTS categorization_rules (
+    condition_mode TEXT NOT NULL DEFAULT 'all' CHECK(condition_mode IN ('all','any')),
+    extra_conditions TEXT NOT NULL DEFAULT '[]',
     id INTEGER PRIMARY KEY, household_id INTEGER NOT NULL REFERENCES households(id),
     owner_id INTEGER NOT NULL, scope TEXT NOT NULL CHECK(scope IN ('household','personal')),
     name TEXT NOT NULL, merchant_text TEXT NOT NULL, match_type TEXT NOT NULL CHECK(match_type IN ('contains','exact')),
@@ -290,6 +292,11 @@ def initialize(path: str | Path) -> None:
         db.execute('PRAGMA journal_mode=WAL')
         db.executescript(SCHEMA)
         # Forward migration for early local previews. No destructive data rebuilds.
+        rule_columns = {row['name'] for row in db.execute('PRAGMA table_info(categorization_rules)')}
+        if 'condition_mode' not in rule_columns:
+            db.execute("ALTER TABLE categorization_rules ADD COLUMN condition_mode TEXT NOT NULL DEFAULT 'all' CHECK(condition_mode IN ('all','any'))")
+        if 'extra_conditions' not in rule_columns:
+            db.execute("ALTER TABLE categorization_rules ADD COLUMN extra_conditions TEXT NOT NULL DEFAULT '[]'")
         item_columns = {row['name'] for row in db.execute('PRAGMA table_info(budget_items)')}
         if 'budget_category_id' not in item_columns:
             db.execute('ALTER TABLE budget_items ADD COLUMN budget_category_id INTEGER REFERENCES budget_categories(id)')

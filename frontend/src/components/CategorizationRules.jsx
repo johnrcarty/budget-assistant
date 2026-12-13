@@ -279,6 +279,18 @@ export default function CategorizationRules({
                         <p>
                           {rule.match_type === "exact" ? "Exact" : "Contains"}:
                           “{rule.merchant_text}”
+                          {rule.extra_conditions?.map((condition, i) => (
+                            <span key={i}>
+                              {" "}
+                              {rule.condition_mode === "any"
+                                ? "OR"
+                                : "AND"}{" "}
+                              {condition.match_type === "exact"
+                                ? "exact"
+                                : "contains"}{" "}
+                              “{condition.merchant_text}”
+                            </span>
+                          ))}
                         </p>
                         <p>
                           {directions[rule.direction]} ·{" "}
@@ -289,7 +301,8 @@ export default function CategorizationRules({
                         </span>
                         {!rule.target_available && (
                           <span className="rule-unavailable">
-                            No active item in {monthLabel(month)}
+                            Can’t assign in {monthLabel(month)}. Edit this rule
+                            to choose an active budget item.
                           </span>
                         )}
                       </div>
@@ -495,6 +508,7 @@ export default function CategorizationRules({
                           {prettyDate(row.date)} ·{" "}
                           {skipReasons[row.reason] ||
                             "Could not categorize this transaction"}
+                          {row.rule_name && ` · Matched rule: ${row.rule_name}`}
                         </span>
                       </li>
                     ))}
