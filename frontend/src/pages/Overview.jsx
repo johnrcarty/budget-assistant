@@ -80,16 +80,15 @@ export default function Overview({
     });
   return (
     <>
-      <div className="stat-grid">
+      <div className="stat-grid overview-stats">
         <Stat
           label="Monthly income"
           value={money(dash.income_cents)}
-          note="A foundation for your plan"
           icon={ArrowUpRight}
           tone="green"
         />
         <Stat
-          label="Assigned to a purpose"
+          label="Assigned"
           value={money(dash.planned_cents)}
           note={
             (dash.unassigned_cents || 0) >= 0
@@ -102,7 +101,6 @@ export default function Overview({
         <Stat
           label="Spent so far"
           value={money(dash.spent_cents)}
-          note={`${monthLabel(month).split(" ")[0]} activity`}
           icon={ArrowLeftRight}
           tone="rust"
         />

@@ -95,18 +95,17 @@ export default function Transactions({
             Rules
           </Button>
         </div>
-        <p>
-          Checking, savings & credit · Manual entries
+        <div className="transaction-filter-bar">
+          <label className="checkbox-field transaction-transfer-toggle">
+            <input
+              type="checkbox"
+              checked={showTransfers}
+              onChange={(event) => setShowTransfers(event.target.checked)}
+            />
+            <span>Show transfers &amp; sweeps</span>
+          </label>
           {uncategorized > 0 && <span>{uncategorized} to categorize</span>}
-        </p>
-        <label className="checkbox-field transaction-transfer-toggle">
-          <input
-            type="checkbox"
-            checked={showTransfers}
-            onChange={(event) => setShowTransfers(event.target.checked)}
-          />
-          <span>Show transfers and bank sweeps</span>
-        </label>
+        </div>
       </div>
       <div className="transaction-dates">
         {[...dates.entries()].map(([date, entries]) => (

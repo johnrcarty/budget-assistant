@@ -271,10 +271,12 @@ export function Stat({ label, value, note, icon: Icon, tone, featured }) {
         </span>
       </div>
       <strong>{value}</strong>
-      <p>
-        <span />
-        {note}
-      </p>
+      {note && (
+        <p>
+          <span />
+          {note}
+        </p>
+      )}
       {featured && (
         <div className="stat-art" aria-hidden="true">
           <i />
