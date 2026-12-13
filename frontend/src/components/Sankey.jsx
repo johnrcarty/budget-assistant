@@ -1,23 +1,46 @@
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeftRight } from "lucide-react";
-import { money, compactMoney, colors } from "../lib/format.js";
-import { Empty } from "../components/ui.jsx";
+import { money, colors } from "../lib/format.js";
+import { Empty } from "./ui.jsx";
+
+function ribbon(x0, y0, x1, y1, height) {
+  const mid = (x0 + x1) / 2;
+  return `M${x0} ${y0} C${mid} ${y0},${mid} ${y1},${x1} ${y1} V${y1 + height} C${mid} ${y1 + height},${mid} ${y0 + height},${x0} ${y0 + height} Z`;
+}
+
 export default function Sankey({ income, groups, spent = false }) {
+  const plot = useRef(null);
+  const [width, setWidth] = useState(320);
+  const gradient = useId();
   const branches = groups
-    .map((g, i) => ({
-      name: g.name,
-      value: Math.max(0, spent ? g.spent_cents : g.planned_cents),
-      color: g.color || colors[i % colors.length],
+    .map((group, i) => ({
+      name: group.name,
+      value: Math.max(0, spent ? group.spent_cents : group.planned_cents),
+      color: group.color || colors[i % colors.length],
     }))
-    .filter((g) => g.value > 0);
-  const allocated = branches.reduce((s, g) => s + g.value, 0);
+    .filter((group) => group.value > 0);
+  const allocated = branches.reduce((sum, group) => sum + group.value, 0);
   const left = Math.max(0, income - allocated);
+  const unfunded = Math.max(0, allocated - Math.max(0, income));
   if (left > 0)
     branches.push({
       name: spent ? "Not yet spent" : "Unassigned",
       value: left,
       color: "#d4d1c5",
     });
-  if (!branches.length)
+
+  const hasBranches = branches.length > 0;
+  useLayoutEffect(() => {
+    if (!hasBranches) return;
+    const element = plot.current;
+    const resize = () => setWidth(Math.max(1, element.clientWidth));
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hasBranches]);
+
+  if (!hasBranches)
     return (
       <Empty
         title="A picture of your plan"
@@ -25,133 +48,165 @@ export default function Sankey({ income, groups, spent = false }) {
         icon={ArrowLeftRight}
       />
     );
-  const total = Math.max(income, allocated, 1),
-    height = 218,
-    start = 50,
-    bar = 12,
-    scale = height / total,
-    gap = Math.min(14, 70 / branches.length);
-  const sourceY = start + (height * Math.max(0, total - income)) / total;
-  const destinationHeight =
-    branches.reduce((sum, g) => sum + Math.max(g.value * scale, 38) + gap, 0) -
-    gap;
-  let current = 0,
-    destinationY = start;
-  const nodes = branches.map((g) => {
-    const h = g.value * scale;
-    const slot = Math.max(h, 38);
-    const y = destinationY + (slot - h) / 2;
-    const sy = start + current * scale;
-    current += g.value;
-    destinationY += slot + gap;
-    return { ...g, y, sy, h };
+
+  const total = Math.max(income, allocated);
+  const start = 5;
+  const bar = 8;
+  const height = Math.min(308, Math.max(164, 85 + branches.length * 23));
+  const gap = Math.min(5, height / branches.length / 5);
+  const available = height - gap * (branches.length - 1);
+  const minSlot = Math.min(28, (available * 0.48) / branches.length);
+  const ribbonHeight = available - minSlot * branches.length;
+  const x0 = 1;
+  const x1 = Math.round(width * 0.32);
+  const x2 = Math.round(width * 0.61);
+  const scale = ribbonHeight / total;
+  const incomeY = start + unfunded * scale;
+  let sy = start + (height - ribbonHeight) / 2;
+  const hubY = sy;
+  let top = start;
+  const nodes = branches.map((group) => {
+    const h = group.value * scale;
+    const slot = minSlot + h;
+    const center = top + slot / 2;
+    const node = {
+      ...group,
+      h,
+      center,
+      y: center - h / 2,
+      sy,
+      showLabel: slot >= 26,
+    };
+    top += slot + gap;
+    sy += h;
+    return node;
   });
+  const flowLabel = spent ? "Activity" : "Your plan";
+  const outLabel = spent ? "Spending" : "Purpose";
+
   return (
     <div className="sankey-container">
-      <svg
-        viewBox={`0 0 730 ${Math.max(320, destinationHeight + 80)}`}
-        role="img"
-        aria-label={`Cash flow: ${money(income)} expected income, ${money(allocated)} ${spent ? "spent" : "planned"}, ${money(left)} remaining`}
-      >
-        <defs>
-          <linearGradient id="incomeGradient">
-            <stop stopColor="#334b3e" stopOpacity=".36" />
-            <stop offset="1" stopColor="#647956" stopOpacity=".65" />
-          </linearGradient>
-        </defs>
-        <text x="15" y="23" className="flow-heading">
-          EXPECTED INCOME
-        </text>
-        <text x="252" y="23" className="flow-heading">
-          {spent ? "ACTIVITY" : "YOUR PLAN"}
-        </text>
-        <text x="536" y="23" className="flow-heading">
-          {spent ? "SPENDING" : "PURPOSE"}
-        </text>
-        {income > 0 && (
-          <path
-            d={`M 26 ${sourceY} C 138 ${sourceY},142 ${sourceY},254 ${sourceY} L 254 ${start + height} C 142 ${start + height},138 ${start + height},26 ${start + height} Z`}
-            fill="url(#incomeGradient)"
-          />
-        )}
-        {allocated > income && (
-          <path
-            d={`M26 ${start} C138 ${start},142 ${start},254 ${start} L254 ${sourceY} C142 ${sourceY},138 ${sourceY},26 ${sourceY} Z`}
-            fill="#bf7154"
-            fillOpacity=".36"
-          />
-        )}
-        {nodes.map((g, i) => (
-          <path
-            key={i}
-            d={`M266 ${g.sy} C390 ${g.sy},406 ${g.y},530 ${g.y} L530 ${g.y + g.h} C406 ${g.y + g.h},390 ${g.sy + g.h},266 ${g.sy + g.h} Z`}
-            fill={g.color}
-            fillOpacity={g.name === "Unassigned" ? 0.38 : 0.53}
-          >
-            <title>
-              {g.name}: {money(g.value)}
-            </title>
-          </path>
-        ))}
-        <rect
-          x="15"
-          y={sourceY}
-          width={bar}
-          height={Math.max(0, income * scale)}
-          rx="4"
-          fill="#334b3e"
-        />
-        {allocated > income && (
+      <div className="sankey-columns" aria-hidden="true">
+        <div>
+          Income<strong>{money(income)}</strong>
+        </div>
+        <div>
+          {flowLabel}
+          <strong>{money(allocated)}</strong>
+        </div>
+        <div>{outLabel}</div>
+      </div>
+      <div ref={plot} className="sankey-plot">
+        <svg
+          viewBox={`0 0 ${width} ${height + start * 2}`}
+          role="img"
+          aria-label={`Cash flow: ${money(income)} expected income, ${money(allocated)} ${spent ? "spent" : "planned"}, ${money(left)} remaining${unfunded ? `, ${money(unfunded)} unfunded` : ""}. See the category breakdown for exact amounts.`}
+        >
+          <defs>
+            <linearGradient id={gradient}>
+              <stop stopColor="#334b3e" stopOpacity=".36" />
+              <stop offset="1" stopColor="#647956" stopOpacity=".65" />
+            </linearGradient>
+          </defs>
+          {income > 0 && (
+            <>
+              <path
+                d={ribbon(
+                  x0 + bar,
+                  incomeY,
+                  x1,
+                  hubY + unfunded * scale,
+                  income * scale,
+                )}
+                fill={`url(#${gradient})`}
+              />
+              <rect
+                x={x0}
+                y={incomeY}
+                width={bar}
+                height={income * scale}
+                rx="3"
+                fill="#334b3e"
+              />
+            </>
+          )}
+          {unfunded > 0 && (
+            <>
+              <path
+                d={ribbon(x0 + bar, start, x1, hubY, unfunded * scale)}
+                fill="#bf7154"
+                fillOpacity=".36"
+              />
+              <rect
+                x={x0}
+                y={start}
+                width={bar}
+                height={unfunded * scale}
+                rx="3"
+                fill="#bf7154"
+              >
+                <title>{money(unfunded)} unfunded</title>
+              </rect>
+            </>
+          )}
           <rect
-            x="15"
-            y={start}
+            x={x1}
+            y={hubY}
             width={bar}
-            height={(allocated - income) * scale}
-            rx="4"
-            fill="#bf7154"
+            height={ribbonHeight}
+            rx="3"
+            fill="#334b3e"
           />
-        )}
-        <rect
-          x="254"
-          y={start}
-          width={bar}
-          height={height}
-          rx="4"
-          fill="#334b3e"
-        />
-        {nodes.map((g, i) => (
-          <g key={i}>
-            <rect
-              x="530"
-              y={g.y}
-              width={bar}
-              height={Math.max(g.h, 2)}
-              rx="3"
-              fill={g.color}
-            />
-            <text x="553" y={g.y + g.h / 2 - 2} className="flow-label">
-              {g.name.length > 22 ? `${g.name.slice(0, 20)}…` : g.name}
-            </text>
-            <text x="553" y={g.y + g.h / 2 + 17} className="flow-amount">
-              {money(g.value)}
-            </text>
-          </g>
-        ))}
-        <text x="15" y={start + height + 28} className="flow-total">
-          {compactMoney(income)}
-        </text>
-        <text x="254" y={start + height + 28} className="flow-total">
-          {compactMoney(total)}
-        </text>
-        <text x="254" y={start + height + 49} className="flow-amount">
-          {compactMoney(allocated)} {spent ? "spent" : "assigned"}
-        </text>
-        {allocated > income && (
-          <text x="15" y={start + height + 47} className="flow-amount">
-            +{compactMoney(allocated - income)} unfunded
-          </text>
-        )}
-      </svg>
+          {nodes.map((node, i) => (
+            <g key={i}>
+              <title>{`${node.name}: ${money(node.value)}`}</title>
+              <path
+                d={ribbon(x1 + bar, node.sy, x2, node.y, node.h)}
+                fill={node.color}
+                fillOpacity=".53"
+              />
+              <rect
+                x={x2}
+                y={node.y}
+                width={bar}
+                height={node.h}
+                rx="3"
+                fill={node.color}
+              />
+              {node.showLabel && (
+                <foreignObject
+                  x={x2 + bar + 5}
+                  y={node.center - 13}
+                  width={Math.max(0, width - x2 - bar - 5)}
+                  height="26"
+                >
+                  <div className="sankey-node-label">
+                    <span>{node.name}</span>
+                    <span>{money(node.value)}</span>
+                  </div>
+                </foreignObject>
+              )}
+            </g>
+          ))}
+        </svg>
+      </div>
+      <details className="sankey-breakdown" key={flowLabel}>
+        <summary>Category breakdown</summary>
+        <dl>
+          {unfunded > 0 && (
+            <div>
+              <dt>Unfunded</dt>
+              <dd>{money(unfunded)}</dd>
+            </div>
+          )}
+          {branches.map((branch, i) => (
+            <div key={i}>
+              <dt>{branch.name}</dt>
+              <dd>{money(branch.value)}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
     </div>
   );
 }

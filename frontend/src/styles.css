@@ -736,37 +736,67 @@ h3 {
   color: #5c7050;
 }
 .sankey-container {
-  padding: 14px 17px 0;
-  flex: 1;
-  display: flex;
-  align-items: center;
+  padding: 10px 17px 0;
+  min-width: 0;
 }
-.sankey-container svg {
+.sankey-plot svg {
+  display: block;
   width: 100%;
   height: auto;
-  overflow: visible;
 }
-.flow-heading {
-  font-family: inherit;
-  fill: #9b9d8a;
-  font-size: 9px;
-  letter-spacing: 1.4px;
-}
-.flow-label {
-  fill: #58684e;
-  font-family: inherit;
+.sankey-columns {
+  display: grid;
+  grid-template-columns: 32% 29% 39%;
+  color: #56684b;
   font-size: 11px;
-  font-weight: 500;
+  line-height: 1.2;
 }
-.flow-amount {
-  fill: #949a87;
-  font-family: inherit;
-  font-size: 10px;
+.sankey-columns strong {
+  display: block;
+  overflow-wrap: anywhere;
+  padding-right: 4px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
-.flow-total {
-  fill: #526847;
-  font-size: 15px;
-  font-family: var(--serif);
+.sankey-node-label {
+  color: #405139;
+  font-size: 11px;
+  line-height: 13px;
+}
+.sankey-node-label span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sankey-node-label span + span {
+  color: #62735b;
+  font-variant-numeric: tabular-nums;
+}
+.sankey-breakdown {
+  color: #405139;
+  font-size: 12px;
+}
+.sankey-breakdown summary {
+  min-height: 44px;
+  padding-block: 12px;
+  cursor: pointer;
+}
+.sankey-breakdown dl {
+  margin: 0 0 10px;
+}
+.sankey-breakdown dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  padding-block: 3px;
+}
+.sankey-breakdown dt {
+  overflow-wrap: anywhere;
+}
+.sankey-breakdown dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
 }
 .flow-footer {
   display: flex;
@@ -2389,9 +2419,7 @@ h3 {
   .flow-card {
     min-height: 350px;
   }
-  .sankey-container svg {
-    max-height: 360px;
-  }
+
   .upcoming-card .upcoming-list {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -2756,12 +2784,7 @@ h3 {
   .flow-card {
     min-height: 330px;
   }
-  .sankey-container {
-    padding: 18px 8px 0;
-  }
-  .sankey-container svg {
-    min-height: 240px;
-  }
+
   .flow-footer {
     padding: 13px 17px;
   }
@@ -2771,12 +2794,7 @@ h3 {
   .flow-footer .text-button {
     font-size: 8px;
   }
-  .flow-label {
-    font-size: 12px;
-  }
-  .flow-amount {
-    font-size: 11px;
-  }
+
   .upcoming-card .upcoming-list {
     display: block;
   }
@@ -3095,18 +3113,6 @@ h3 {
 .upcoming-row {
   padding: 16px 0;
 }
-.flow-heading {
-  font-size: 12px;
-}
-.flow-label {
-  font-size: 17px;
-}
-.flow-amount {
-  font-size: 15px;
-}
-.flow-total {
-  font-size: 22px;
-}
 .flow-footer > span {
   font-size: 9px;
 }
@@ -3300,15 +3306,7 @@ h3 {
     width: 35px;
     height: 35px;
   }
-  .flow-label {
-    font-size: 21px;
-  }
-  .flow-amount {
-    font-size: 18px;
-  }
-  .flow-heading {
-    font-size: 14px;
-  }
+
   .flow-footer > span {
     font-size: 8px;
   }
@@ -3400,21 +3398,10 @@ h3 {
     min-height: initial;
   }
   .sankey-container {
-    display: block;
-    overflow-x: auto;
-    padding: 18px 14px 0;
+    padding: 8px 10px 0;
   }
-  .sankey-container svg {
-    min-width: 560px;
-    max-height: none;
-    min-height: initial;
-  }
-  .flow-card .card-description:after {
-    content: " Swipe the diagram to follow the flow.";
-    display: block;
-    font-size: 10px;
-    margin-top: 6px;
-    color: #899877;
+  .flow-card .mini-toggle button {
+    min-height: 44px;
   }
   .scope-toggle button,
   .month-picker .icon-button {
