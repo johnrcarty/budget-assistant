@@ -127,21 +127,20 @@ export default function Overview({
             <div className="mini-toggle">
               <button
                 className={!flowSpent ? "active" : ""}
+                aria-pressed={!flowSpent}
                 onClick={() => setFlowSpent(false)}
               >
                 Plan
               </button>
               <button
                 className={flowSpent ? "active" : ""}
+                aria-pressed={flowSpent}
                 onClick={() => setFlowSpent(true)}
               >
                 Activity
               </button>
             </div>
           </div>
-          <p className="card-description">
-            From what comes in to what matters most.
-          </p>
           <Sankey
             income={dash.income_cents || 0}
             groups={flowGroups}
