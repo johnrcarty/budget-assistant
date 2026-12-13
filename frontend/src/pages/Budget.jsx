@@ -9,7 +9,7 @@ import {
   CreditCard,
   PiggyBank,
 } from "lucide-react";
-import { money, monthLabel, prettyDate, colors } from "../lib/format.js";
+import { money, prettyDate, colors } from "../lib/format.js";
 import { budgetDueDates, sortBudgetItems } from "../lib/budget.js";
 import { IconButton, Button, Progress } from "../components/ui.jsx";
 import IncomeSection from "../components/IncomeSection.jsx";
@@ -110,15 +110,9 @@ function CategoryCard({ category, index, busy, open, openItemDetails }) {
                   </span>
                 </span>
                 <span className="budget-row-amount">
-                  <small className="budget-amount-label" aria-hidden="true">
-                    Planned
-                  </small>
                   <span>{money(item.planned_cents)}</span>
                 </span>
                 <span className="budget-row-amount">
-                  <small className="budget-amount-label" aria-hidden="true">
-                    Actual
-                  </small>
                   <span>{money(item.spent_cents)}</span>
                 </span>
                 <span
@@ -128,9 +122,6 @@ function CategoryCard({ category, index, busy, open, openItemDetails }) {
                       : "amount-positive"
                   }`}
                 >
-                  <small className="budget-amount-label" aria-hidden="true">
-                    Remaining
-                  </small>
                   <span>{money(item.planned_cents - item.spent_cents)}</span>
                 </span>
               </button>
@@ -229,46 +220,59 @@ export default function Budget({
   return (
     <>
       <div className="budget-summary">
-        <div>
-          <p className="eyebrow">
-            INCOME FOR {monthLabel(month).toUpperCase()}
-          </p>
+        <div className="budget-summary-metric">
+          <span>Expected income</span>
           <strong className="income-value">{money(dash.income_cents)}</strong>
         </div>
         <div
-          className={`unassigned ${(dash.unassigned_cents || 0) < 0 ? "negative" : ""}`}
+          className={`budget-summary-metric unassigned ${(dash.unassigned_cents || 0) < 0 ? "negative" : ""}`}
         >
-          <strong>{money(dash.unassigned_cents)}</strong>
           <span>
             {(dash.unassigned_cents || 0) >= 0
-              ? "left to give a purpose"
-              : "planned above income"}
+              ? "Left to assign"
+              : "Overassigned"}
           </span>
+          <strong>{money(dash.unassigned_cents)}</strong>
         </div>
         <div className="budget-summary-actions">
-          <Button variant="secondary" onClick={() => open("copy")} icon={Copy}>
-            Copy a month
+          <Button
+            variant="secondary"
+            onClick={() => open("copy")}
+            icon={Copy}
+            aria-label="Copy a month"
+            title="Copy a month"
+          >
+            Copy
           </Button>
         </div>
       </div>
-      <IncomeSection
-        income={income}
-        month={month}
-        shared={scope === "household" ? dash.shared_personal : null}
-        busy={busy}
-        onAdd={() => open("income")}
-        onEditEntry={(entry) => open("income-entry", entry)}
-        onRemoveEntry={(entry) =>
-          open("income-delete", { ...entry, kind: "entry" })
-        }
-        onEditSource={(source) => open("income-source", source)}
-        onStopSource={(source) =>
-          open("income-delete", { ...source, kind: "source" })
-        }
-        onResetEntry={resetIncome}
-        onRestoreSkipped={(source) => open("income-restore", source)}
-        onOpenTransaction={openTransactionReceipt}
-      />
+      <details className="card budget-income" key={`${scope}-${month}`}>
+        <summary>
+          <span>Income details</span>
+          <span className="budget-income-received">
+            {money(income?.total_actual_received_cents || 0)} received
+          </span>
+          <ChevronDown size={16} aria-hidden="true" />
+        </summary>
+        <IncomeSection
+          income={income}
+          month={month}
+          shared={scope === "household" ? dash.shared_personal : null}
+          busy={busy}
+          onAdd={() => open("income")}
+          onEditEntry={(entry) => open("income-entry", entry)}
+          onRemoveEntry={(entry) =>
+            open("income-delete", { ...entry, kind: "entry" })
+          }
+          onEditSource={(source) => open("income-source", source)}
+          onStopSource={(source) =>
+            open("income-delete", { ...source, kind: "source" })
+          }
+          onResetEntry={resetIncome}
+          onRestoreSkipped={(source) => open("income-restore", source)}
+          onOpenTransaction={openTransactionReceipt}
+        />
+      </details>
       <div className="budget-groups">
         {saved.map((category, index) => (
           <CategoryCard
