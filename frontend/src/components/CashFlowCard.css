@@ -1,0 +1,25 @@
+.cash-flow-periods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 10px 0;
+}
+.cash-flow-periods button {
+  min-height: 44px;
+  padding: 4px 8px;
+  border: 1px solid #dfdfd1;
+  border-radius: 5px;
+  background: transparent;
+  color: #405139;
+  font-size: 12px;
+}
+.cash-flow-periods button[aria-pressed="true"] {
+  background: #e8ecdf;
+  border-color: #a8b09a;
+  font-weight: 600;
+}
+.cash-flow-status {
+  margin: 5px 10px 0;
+  color: #56684b;
+  font-size: 12px;
+}

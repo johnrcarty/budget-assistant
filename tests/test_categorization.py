@@ -29,9 +29,9 @@ def purchase(client, actor, **changes):
     return response.json()
 
 
-def preview(client, actor):
+def preview(client, actor, **options):
     response = client.post('/api/categorization/preview', headers=actor,
-                           json={'month': '2026-10'})
+                           json={'month': '2026-10', **options})
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -39,6 +39,104 @@ def preview(client, actor):
 def ledger(client, actor, month='2026-10'):
     return client.get('/api/transactions', headers=actor,
                       params={'month': month}).json()
+
+
+def test_rerun_selected_then_all_respects_priority_and_month(home):
+    _, client, owner, _, _ = home
+    first, second = target(client, owner, 'First'), target(client, owner, 'Second')
+    leading = rule(client, owner, first)
+    selected = rule(client, owner, second)
+    coffee = purchase(client, owner)
+    assert coffee['category_id'] == first['id']
+    assert preview(client, owner)['matches'] == []  # Existing backfill still skips automatic entries.
+    assert client.post('/api/budget/copy', headers=owner,
+                       json={'from_month': '2026-10', 'to_month': '2026-11'}).status_code == 201
+    november = purchase(client, owner, date='2026-11-02')
+    assert november['category_id'] is not None
+
+    options = {'mode': 'rerun', 'rule_ids': [selected['id']]}
+    review = preview(client, owner, **options)
+    assert [(r['transaction_id'], r['budget_item_id'], r['rule_id']) for r in review['matches']] == [
+        (coffee['id'], second['id'], selected['id'])]
+    assert ledger(client, owner)[0]['category_id'] == first['id']
+    result = client.post('/api/categorization/apply', headers=owner,
+                         json={'preview_token': review['preview_token'], **options})
+    assert result.status_code == 200 and result.json()['applied'] == 1
+    assert ledger(client, owner)[0]['category_id'] == second['id']
+    assert ledger(client, owner, '2026-11')[0]['category_id'] == november['category_id']
+
+    options = {'mode': 'rerun'}
+    review = preview(client, owner, **options)
+    assert [r['rule_id'] for r in review['matches']] == [leading['id']]
+    result = client.post('/api/categorization/apply', headers=owner,
+                         json={'preview_token': review['preview_token'], **options})
+    assert result.status_code == 200 and result.json()['applied'] == 1
+    assert ledger(client, owner)[0]['categorization_rule_id'] == leading['id']
+    assert preview(client, owner, **options)['matches'] == []
+
+
+def test_rerun_rejects_invalid_selections_and_binds_preview_to_exact_selection(home):
+    _, client, owner, _, outsider = home
+    item = target(client, owner)
+    coffee = purchase(client, owner)
+    leading = rule(client, owner, item)
+    paused = rule(client, owner, item, active=False)
+    other = rule(client, outsider, target(client, outsider))
+    for ids in ([], [leading['id'], leading['id']], [True], [str(leading['id'])],
+                [paused['id']], [other['id']], [99999]):
+        response = client.post('/api/categorization/preview', headers=owner,
+                               json={'month': '2026-10', 'mode': 'rerun', 'rule_ids': ids})
+        assert response.status_code == 422, response.text
+
+    options = {'mode': 'rerun', 'rule_ids': [leading['id']]}
+    review = preview(client, owner, **options)
+    assert [r['transaction_id'] for r in review['matches']] == [coffee['id']]
+    token = {'preview_token': review['preview_token']}
+    assert client.post('/api/categorization/apply', headers=owner,
+                       json={**token, 'mode': 'rerun'}).status_code == 409  # Same result, different selection.
+    assert client.post('/api/categorization/apply', headers=outsider,
+                       json={**token, **options}).status_code == 404
+    assert client.post('/api/categorization/apply?scope=personal', headers=owner,
+                       json={**token, **options}).status_code == 404
+    assert client.patch(f"/api/categorization/rules/{leading['id']}", headers=owner,
+                        json={'active': False}).status_code == 200
+    assert client.post('/api/categorization/apply', headers=owner,
+                       json={**token, **options}).status_code == 409
+    assert ledger(client, owner)[0]['category_id'] is None
+
+
+def test_rerun_preserves_manual_choices_income_links_transfers_and_unresolved_assignments(home):
+    _, client, owner, _, _ = home
+    old, new = target(client, owner, 'Old'), target(client, owner, 'New')
+    rule(client, owner, old, direction='any')
+    automatic = purchase(client, owner, description='Coffee bar')
+    unresolved = purchase(client, owner, description='Coffee kiosk')
+    manual = purchase(client, owner, category_id=old['id'])
+    cleared = purchase(client, owner, category_id=None)
+    transfer = purchase(client, owner, provider_role_override='bank_transfer')
+    receipt = purchase(client, owner, amount_cents=100)
+    income = client.post('/api/income/entries?month=2026-10', headers=owner,
+                         json={'name': 'Receipt', 'amount_cents': 100, 'date': '2026-10-02'}).json()
+    assert client.put(f"/api/transactions/{receipt['id']}/income", headers=owner,
+                      json={'entry_id': income['id'], 'replace_existing': True}).status_code == 200
+    selected = rule(client, owner, new, merchant_text='Coffee bar', direction='any')
+    options = {'mode': 'rerun', 'rule_ids': [selected['id']]}
+    review = preview(client, owner, **options)
+    assert [r['transaction_id'] for r in review['matches']] == [automatic['id']]
+    assert [r['transaction_id'] for r in review['skipped']] == [unresolved['id']]
+    assert review['counts']['protected_manual'] == 3
+    result = client.post('/api/categorization/apply', headers=owner,
+                         json={'preview_token': review['preview_token'], **options})
+    assert result.status_code == 200 and result.json()['applied'] == 1
+    response = client.get('/api/transactions?month=2026-10&include_transfers=true', headers=owner)
+    assert response.status_code == 200
+    after = {r['id']: r for r in response.json()}
+    assert after[automatic['id']]['category_id'] == new['id']
+    for row in (unresolved, manual, cleared, transfer):
+        assert after[row['id']]['category_id'] == row['category_id']
+        assert after[row['id']]['category_source'] == row['category_source']
+    assert after[receipt['id']]['income_entry_id'] == income['id']
+    assert after[receipt['id']]['category_id'] is None
 
 
 def test_doordash_preview_identifies_missing_destination_and_retargeting_works(home):

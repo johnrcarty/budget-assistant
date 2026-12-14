@@ -543,6 +543,18 @@ def create_app(data_dir: str | Path | None = None, *, today=None) -> FastAPI:
                                'bill_summary': bill_summary(db, identity, local_today(request, user)),
                                'recent_transactions': transactions_for(db, identity, current_month, 5), 'month': current_month}
 
+    @app.get('/api/reports/cash-flow')
+    def report_cash_flow(
+        request: Request,
+        range: Literal['30d', '90d', 'ytd', 'prior-year', 'all-time'],
+        scope: Literal['household', 'personal'] = 'household',
+        user=Depends(current_user),
+    ):
+        from . import cash_flow_report
+
+        with connect(db_path) as db:
+            return cash_flow_report.build(db, scope_identity(user, scope), local_today(request, user), range)
+
     @app.get('/api/budget/categories')
     def list_budget_categories(request: Request, scope: Literal['household', 'personal'] = 'household',
                                month: str | None = None, user=Depends(current_user)):
@@ -1079,12 +1091,14 @@ def create_app(data_dir: str | Path | None = None, *, today=None) -> FastAPI:
     @app.post('/api/categorization/preview')
     def preview_categorization(payload: CategorizationPreview, scope: Literal['household', 'personal'] = 'household', user=Depends(current_user)):
         with connect(db_path) as db:
-            return categorization.create_preview(db, scope_identity(user, scope), payload.month)
+            return categorization.create_preview(db, scope_identity(user, scope), payload.month,
+                                                 mode=payload.mode, rule_ids=payload.rule_ids)
 
     @app.post('/api/categorization/apply')
     def apply_categorization(payload: CategorizationApply, scope: Literal['household', 'personal'] = 'household', user=Depends(current_user)):
         with connect(db_path) as db:
-            return categorization.apply_preview(db, scope_identity(user, scope), payload.preview_token)
+            return categorization.apply_preview(db, scope_identity(user, scope), payload.preview_token,
+                                                mode=payload.mode, rule_ids=payload.rule_ids)
 
     @app.delete('/api/transactions/{transaction_id}', status_code=204)
     def delete_transaction(transaction_id: int, scope: Literal['household', 'personal'] = 'household', user=Depends(current_user)):

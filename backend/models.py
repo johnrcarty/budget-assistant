@@ -507,11 +507,30 @@ class CategorizationRuleOrder(BaseModel):
         return value
 
 
-class CategorizationPreview(BaseModel):
+class CategorizationRunOptions(BaseModel):
+    mode: Literal['backfill', 'rerun'] = 'backfill'
+    rule_ids: list[int] | None = Field(default=None, min_length=1, max_length=500)
+
+    @field_validator('rule_ids', mode='before')
+    @classmethod
+    def strict_ids(cls, value):
+        return CategorizationRuleOrder.strict_ids(value) if value is not None else None
+
+    @model_validator(mode='after')
+    def validate_selection(self):
+        if self.rule_ids is not None:
+            if self.mode != 'rerun':
+                raise ValueError('Select rules only when rerunning')
+            if len(set(self.rule_ids)) != len(self.rule_ids):
+                raise ValueError('Choose each rule only once')
+        return self
+
+
+class CategorizationPreview(CategorizationRunOptions):
     month: str = Field(pattern=r'^\d{4}-(0[1-9]|1[0-2])$')
 
 
-class CategorizationApply(BaseModel):
+class CategorizationApply(CategorizationRunOptions):
     preview_token: str = Field(min_length=20, max_length=200)
 
 
