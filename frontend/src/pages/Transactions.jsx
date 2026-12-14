@@ -42,6 +42,7 @@ export default function Transactions({
     (transaction) =>
       !transaction.category_id &&
       transaction.amount_cents < 0 &&
+      (!transaction.splits?.length || transaction.splits_stale) &&
       (transaction.transaction_role || "ordinary") === "ordinary",
   ).length;
   return (
@@ -134,6 +135,8 @@ export default function Transactions({
                           className={
                             !transaction.category_id &&
                             !transaction.income_entry_id &&
+                            (!transaction.splits?.length ||
+                              transaction.splits_stale) &&
                             (transaction.transaction_role || "ordinary") !==
                               "bank_transfer" &&
                             transaction.amount_cents < 0
@@ -146,12 +149,16 @@ export default function Transactions({
                             ? "Transfer / bank sweep"
                             : transaction.income_name
                               ? `Income · ${transaction.income_name}`
-                              : transaction.category_name ||
-                                (transaction.manual_category_lock
-                                  ? "Kept uncategorized"
-                                  : transaction.amount_cents > 0
-                                    ? "Income · unmatched"
-                                    : "Uncategorized")}
+                              : transaction.splits_stale
+                                ? "Split needs review"
+                                : transaction.splits?.length
+                                  ? `Split · ${transaction.splits.length} items`
+                                  : transaction.category_name ||
+                                    (transaction.manual_category_lock
+                                      ? "Kept uncategorized"
+                                      : transaction.amount_cents > 0
+                                        ? "Income · unmatched"
+                                        : "Uncategorized")}
                         </span>
                         <span
                           className={`transaction-provenance ${transaction.category_source === "automatic" ? "is-automatic" : ""} ${transaction.income_link_invalid ? "transaction-link-invalid" : ""}`}

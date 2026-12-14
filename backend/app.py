@@ -36,12 +36,13 @@ from . import accounts as account_plans
 from . import categorization
 from . import student_loans
 from . import annual_income
+from . import transaction_splits
 from .models import (Account, AccountPatch, CollateralLink, DebtPaymentSchedule, Bill, BillPatch, BudgetCategory, BudgetCategoryPatch,
                      BudgetCopy, BudgetItem, BudgetPatch,
                      Income, IncomeEntry, IncomeEntryPatch, IncomeSource, IncomeSourcePatch, IncomeTransactionAssignment,
                      ItemDue, ItemPayment, ItemTransaction, ItemTransactionLink,
                      Login, Member, Settings, Setup, SimpleFINConnect,
-                     SimpleFINSync, Transaction, TransactionPatch)
+                     SimpleFINSync, Transaction, TransactionPatch, TransactionSplits)
 from .models import (CategorizationApply, CategorizationPreview, CategorizationRule,
                      CategorizationRuleOrder, CategorizationRulePatch, StudentLoanGroup)
 from .models import (AnnualPerson, AnnualPersonPatch, AnnualEntry, AnnualEntryPatch,
@@ -302,7 +303,7 @@ def materialize_bills(db, identity, today):
             previous = due
 
 
-def transaction_payload(row):
+def transaction_payload(row, allocations=None):
     role = row['provider_role_override'] or row['provider_role']
     currency = (row['currency'] if 'currency' in row.keys() else 'USD') or 'USD'
     linked = row['joined_income_id'] if 'joined_income_id' in row.keys() else None
@@ -316,7 +317,8 @@ def transaction_payload(row):
         'pending': bool(row['pending']), 'currency': currency, 'account_unavailable': not scoped_account,
         'account_name': row['account_name'] if scoped_account else 'Unavailable account',
         'account_id': row['account_id'] if scoped_account else None, 'account_kind': row['account_kind'] if 'account_kind' in row.keys() else None,
-        'account_active': not bool(row['account_archived']) if 'account_archived' in row.keys() and row['account_archived'] is not None else None} | categorization.provenance(row)
+        'account_active': not bool(row['account_archived']) if 'account_archived' in row.keys() and row['account_archived'] is not None else None} | categorization.provenance(row) | (
+            allocations or {'splits': [], 'splits_stale': False})
 
 
 def transactions_for(db, identity, month, limit=None, include_transfers=False):
@@ -337,10 +339,16 @@ def transactions_for(db, identity, month, limit=None, include_transfers=False):
     if limit is not None:
         sql += ' LIMIT ?'
         parameters += (limit,)
-    return [transaction_payload(row) for row in db.execute(sql, parameters)]
+    if not db.in_transaction:
+        db.execute('BEGIN')
+    rows = db.execute(sql, parameters).fetchall()
+    splits = transaction_splits.payloads(db, [row['id'] for row in rows])
+    return [transaction_payload(row, splits.get(row['id'])) for row in rows]
 
 
 def transaction_by_id(db, transaction_id, identity):
+    if not db.in_transaction:
+        db.execute('BEGIN')
     row = db.execute('''SELECT t.*,i.name category_name,CASE WHEN t.account_id IS NULL THEN 'USD' ELSE a.currency END currency,a.id scoped_account_id,
         a.kind account_kind,a.archived account_archived,e.id joined_income_id,e.name income_name,e.month income_month,e.date income_date FROM transactions t
         LEFT JOIN budget_items i ON i.id=t.category_id AND i.household_id=t.household_id AND i.owner_id=t.owner_id AND i.scope=t.scope
@@ -349,7 +357,7 @@ def transaction_by_id(db, transaction_id, identity):
         WHERE t.id=? AND t.household_id=? AND t.owner_id=? AND t.scope=?''', (transaction_id, *identity)).fetchone()
     if row is None:
         raise HTTPException(404, 'Transaction not found')
-    return transaction_payload(row)
+    return transaction_payload(row, transaction_splits.payloads(db, [transaction_id]).get(transaction_id))
 
 
 def validate_category(db, category_id, identity, transaction_date):
@@ -676,6 +684,10 @@ def create_app(data_dir: str | Path | None = None, *, today=None) -> FastAPI:
                               scope: Literal['household', 'personal'] = 'household', user=Depends(current_user)):
         with connect(db_path) as db:
             identity = scope_identity(user, scope)
+            income_plans.lock(db)
+            require_scope_item(db, 'budget_items', item_id, identity)
+            require_scope_item(db, 'transactions', transaction_id, identity)
+            transaction_splits.require_unsplit(db, transaction_id)
             item_details.link_transaction(db, identity, item_id, transaction_id, payload.replace_existing)
             return item_details.details(db, identity, item_id, local_today(request, user))
 
@@ -985,11 +997,24 @@ def create_app(data_dir: str | Path | None = None, *, today=None) -> FastAPI:
                 categorization.apply_automatic(db, identity, uid)
             return transaction_by_id(db, uid, identity)
 
+    @app.put('/api/transactions/{transaction_id}/splits')
+    def replace_transaction_splits(transaction_id: int, payload: TransactionSplits,
+                                   scope: Literal['household', 'personal'] = 'household', user=Depends(current_user)):
+        identity = scope_identity(user, scope)
+        with connect(db_path) as db:
+            income_plans.lock(db)
+            original = require_scope_item(db, 'transactions', transaction_id, identity)
+            transaction_splits.replace(db, original, payload.splits)
+            return transaction_by_id(db, transaction_id, identity)
+
     @app.put('/api/transactions/{transaction_id}/income')
     def assign_transaction_income(transaction_id: int, payload: IncomeTransactionAssignment,
                                   scope: Literal['household', 'personal'] = 'household', month: str | None = None, user=Depends(current_user)):
         identity = scope_identity(user, scope)
         with connect(db_path) as db:
+            income_plans.lock(db)
+            require_scope_item(db, 'transactions', transaction_id, identity)
+            transaction_splits.require_unsplit(db, transaction_id)
             income_plans.assign_transaction(db, identity, transaction_id, payload, month)
             return transaction_by_id(db, transaction_id, identity)
 
@@ -1002,6 +1027,9 @@ def create_app(data_dir: str | Path | None = None, *, today=None) -> FastAPI:
             updates = payload.model_dump(exclude_unset=True)
             if any(value is None and key not in ('category_id', 'account_id', 'provider_role_override') for key, value in updates.items()):
                 raise HTTPException(422, 'Only category_id and account_id can be cleared')
+            has_splits = transaction_splits.has_splits(db, transaction_id)
+            if has_splits:
+                transaction_splits.guard_transaction_edit(original, updates)
             if 'account_id' in updates:
                 account_id, account_name = account_plans.transaction_account(db, identity, updates['account_id'], updates.get('account_name', 'Manual entry'), resolve_name=False)
                 updates.update(account_id=account_id, account_name=account_name)
@@ -1012,6 +1040,8 @@ def create_app(data_dir: str | Path | None = None, *, today=None) -> FastAPI:
                     updates['account_name'] = account['name']
             elif 'account_name' in updates:
                 account_id, account_name = account_plans.transaction_account(db, identity, None, updates['account_name'])
+                if has_splits and account_id is not None:
+                    transaction_splits.require_unsplit(db, transaction_id)
                 updates.update(account_id=account_id, account_name=account_name)
             resulting_role = updates.get('provider_role_override', original['provider_role_override']) or original['provider_role']
             if resulting_role == 'bank_transfer' and (original['income_entry_id'] is not None or updates.get('category_id', original['category_id']) is not None):
@@ -1050,6 +1080,9 @@ def create_app(data_dir: str | Path | None = None, *, today=None) -> FastAPI:
     def reset_transaction_categorization(transaction_id: int, scope: Literal['household', 'personal'] = 'household', user=Depends(current_user)):
         identity = scope_identity(user, scope)
         with connect(db_path) as db:
+            income_plans.lock(db)
+            require_scope_item(db, 'transactions', transaction_id, identity)
+            transaction_splits.require_unsplit(db, transaction_id)
             categorization.reset_manual_clear(db, identity, transaction_id)
             return transaction_by_id(db, transaction_id, identity)
 

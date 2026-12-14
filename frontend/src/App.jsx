@@ -1065,6 +1065,7 @@ export default function App() {
               accounts.find((account) => account.id === accountId),
             )
           }
+          onOpenTransaction={openTransactionReceipt}
         />
       )}
       {selectedAccount && (

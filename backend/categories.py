@@ -181,8 +181,8 @@ def categories_for(db, identity, month, start, end, today=None):
                   for row in db.execute('''SELECT * FROM budget_categories
                                            WHERE household_id=? AND owner_id=? AND scope=?
                                            ORDER BY CASE WHEN managed_source='saved' THEN 0 ELSE 1 END,id''', identity)}
-    for item in db.execute('''SELECT i.*,COALESCE((SELECT SUM(-t.amount_cents) FROM transactions t
-                              WHERE t.category_id=i.id AND t.household_id=i.household_id AND t.owner_id=i.owner_id
+    for item in db.execute('''SELECT i.*,COALESCE((SELECT SUM(-t.allocation_cents) FROM budget_transaction_allocations t
+                              WHERE t.allocation_item_id=i.id AND t.household_id=i.household_id AND t.owner_id=i.owner_id
                               AND t.scope=i.scope AND t.date>=? AND t.date<?
                               AND t.income_entry_id IS NULL AND COALESCE(t.provider_role_override,t.provider_role)='ordinary'
                               AND (t.account_id IS NULL OR EXISTS (SELECT 1 FROM accounts a WHERE a.id=t.account_id
@@ -197,11 +197,10 @@ def categories_for(db, identity, month, start, end, today=None):
                 entry['due_date'] = entry['payment_dates'][0] if entry['payment_dates'] else None
             category['items'].append(entry)
             category['planned_cents'] += item['planned_cents']
-    # Transaction.category_id still refers to a budget ITEM. A bank transaction
-    # imported this month may retain last month's item ID; count that spending
-    # in the persistent category without rewriting its historical assignment.
-    for row in db.execute('''SELECT i.budget_category_id,COALESCE(SUM(-t.amount_cents),0) spent_cents
-                             FROM transactions t JOIN budget_items i ON i.id=t.category_id
+    # An allocation may retain last month's item ID. Count it in the persistent
+    # category without rewriting its historical assignment.
+    for row in db.execute('''SELECT i.budget_category_id,COALESCE(SUM(-t.allocation_cents),0) spent_cents
+                             FROM budget_transaction_allocations t JOIN budget_items i ON i.id=t.allocation_item_id
                              AND i.household_id=t.household_id AND i.owner_id=t.owner_id AND i.scope=t.scope
                              WHERE t.household_id=? AND t.owner_id=? AND t.scope=? AND t.date>=? AND t.date<?
                              AND t.income_entry_id IS NULL AND COALESCE(t.provider_role_override,t.provider_role)='ordinary'

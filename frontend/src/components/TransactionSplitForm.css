@@ -1,0 +1,50 @@
+.transaction-split-editor {
+  margin-top: 12px;
+  padding: 10px;
+  border: 1px solid #dedfd3;
+  border-radius: 6px;
+}
+.transaction-split-editor fieldset {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+}
+.transaction-split-editor legend {
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+.transaction-split-editor p {
+  margin: 0;
+  color: #56684b;
+  font-size: 13px;
+}
+.transaction-split-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(75px, 100px);
+  gap: 4px 8px;
+  align-items: end;
+}
+.transaction-split-row select,
+.transaction-split-row input {
+  min-width: 0;
+  width: 100%;
+}
+.transaction-split-row > button {
+  grid-column: 2;
+  justify-self: end;
+}
+.transaction-split-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.transaction-split-actions > span {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.transaction-split-start {
+  margin: 8px 0;
+}

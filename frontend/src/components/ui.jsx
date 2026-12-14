@@ -319,7 +319,12 @@ export function TransactionRow({ transaction: t, onClick }) {
       <div>
         <strong>{t.description}</strong>
         <small>
-          {t.category_name || "Uncategorized"} · {prettyDate(t.date)}
+          {t.splits_stale
+            ? "Split needs review"
+            : t.splits?.length
+              ? `Split · ${t.splits.length} items`
+              : t.category_name || "Uncategorized"}{" "}
+          · {prettyDate(t.date)}
         </small>
       </div>
       <strong className={t.amount_cents > 0 ? "amount-positive" : ""}>

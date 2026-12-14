@@ -31,6 +31,7 @@ export default function ItemDetails({
   onChanged,
   notify,
   onOpenAccount,
+  onOpenTransaction,
 }) {
   const dialog = useRef(null);
   const settings = useRef(null);
@@ -298,6 +299,7 @@ export default function ItemDetails({
     (transaction) =>
       transaction.date?.slice(0, 7) === month &&
       !linkedIds.has(transaction.id) &&
+      !transaction.splits?.length &&
       !transaction.income_entry_id &&
       (!transaction.transaction_role ||
         transaction.transaction_role === "ordinary") &&
@@ -759,18 +761,24 @@ export default function ItemDetails({
                       )}
                     </span>
                     <IconButton
-                      label={`Unlink ${transaction.description} transaction`}
+                      label={`${transaction.is_split ? "Edit split for" : "Unlink"} ${transaction.description} transaction`}
                       disabled={busy}
                       onClick={() =>
-                        write(
-                          `transactions/${transaction.id}/link`,
-                          "DELETE",
-                          undefined,
-                          "Transaction unlinked; the record is kept.",
-                        )
+                        transaction.is_split
+                          ? onOpenTransaction(transaction)
+                          : write(
+                              `transactions/${transaction.id}/link`,
+                              "DELETE",
+                              undefined,
+                              "Transaction unlinked; the record is kept.",
+                            )
                       }
                     >
-                      <Unlink size={16} />
+                      {transaction.is_split ? (
+                        <Pencil size={16} />
+                      ) : (
+                        <Unlink size={16} />
+                      )}
                     </IconButton>
                   </div>
                 ))}
