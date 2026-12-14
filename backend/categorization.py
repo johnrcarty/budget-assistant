@@ -134,10 +134,12 @@ def transaction_row(db, identity, transaction_id):
         WHERE t.id=? AND t.household_id=? AND t.owner_id=? AND t.scope=?''', (transaction_id, *identity)).fetchone()
 
 
-def eligible(row):
+def eligible(row, *, rerun=False):
     if row['income_entry_id'] is not None or (row['provider_role_override'] or row['provider_role']) != 'ordinary':
         return False
-    if row['category_source'] == 'manual' or row['category_id'] is not None:
+    if row['category_source'] == 'manual' or (
+        row['category_id'] is not None and not (rerun and row['category_source'] == 'automatic')
+    ):
         return False
     return row['account_id'] is None or (row['account_currency'] == 'USD' and row['account_kind'] in accounts.TRANSACTION_KINDS)
 
@@ -206,37 +208,48 @@ def reset_manual_clear(db, identity, transaction_id):
     apply_automatic(db, identity, transaction_id)
 
 
-def preview_data(db, identity, month):
+def preview_data(db, identity, month, *, mode, rule_ids):
     first, last = income.bounds(month)
     rows = db.execute('''SELECT t.*,a.kind account_kind,a.currency account_currency FROM transactions t
         LEFT JOIN accounts a ON a.id=t.account_id AND a.household_id=t.household_id AND a.owner_id=t.owner_id AND a.scope=t.scope
         WHERE t.household_id=? AND t.owner_id=? AND t.scope=? AND t.date>=? AND t.date<=? ORDER BY t.date,t.id''', (*identity, first.isoformat(), last.isoformat())).fetchall()
     rules = active_rules(db, identity)
     cache, matches, skipped = {}, [], []
+    rerun = mode == 'rerun'
+    selection = set(rule_ids) if rule_ids is not None else None
+    if selection is not None:
+        if not selection <= {rule['id'] for rule in rules}:
+            raise HTTPException(422, 'Choose active rules in this budget')
+        rules = [rule for rule in rules if rule['id'] in selection]
     protected = 0
     for row in rows:
         if provenance(row)['manual_category_lock']:
             protected += 1
-        if not eligible(row):
+        if not eligible(row, rerun=rerun):
             continue
         rule, target, reason = choose(db, identity, row, rules, cache)
         entry = {key: row[key] for key in ('description', 'date', 'amount_cents', 'account_name')} | {'transaction_id': row['id']}
         if target:
+            if rerun and (row['category_id'], row['categorization_rule_id']) == (target['id'], rule['id']):
+                continue  # Neither the assigned item nor the winning rule changed.
             matches.append(entry | {'rule_id': rule['id'], 'rule_name': rule['name'], 'budget_item_id': target['id'], 'item_name': target['name'], 'group_name': target['group_name']})
         else:
             skipped.append({key: entry[key] for key in ('transaction_id', 'description', 'date')} |
                            {'reason': reason, 'rule_name': rule['name'] if rule else None})
     # Bind the entire reviewed month and target/rule metadata. New imports,
     # explicit manual choices, or changed rules make this preview stale.
-    fingerprint = hashlib.sha256(json.dumps({'transactions': [dict(row) for row in rows],
-        'rules': list_rules(db, identity, month), 'matches': matches, 'skipped': skipped}, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    snapshot = {'transactions': [dict(row) for row in rows], 'rules': list_rules(db, identity, month),
+                'matches': matches, 'skipped': skipped}
+    if rerun:
+        snapshot.update(mode=mode, rule_ids=sorted(selection) if selection is not None else None)
+    fingerprint = hashlib.sha256(json.dumps(snapshot, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     return {'month': month, 'matches': matches, 'skipped': skipped,
             'counts': {'matched': len(matches), 'skipped': len(skipped), 'protected_manual': protected}}, fingerprint
 
 
-def create_preview(db, identity, month):
+def create_preview(db, identity, month, *, mode='backfill', rule_ids=None):
     lock(db)
-    data, fingerprint = preview_data(db, identity, month)
+    data, fingerprint = preview_data(db, identity, month, mode=mode, rule_ids=rule_ids)
     token = secrets.token_urlsafe(32)
     expiry = (now() + timedelta(minutes=10)).isoformat()
     db.execute('DELETE FROM categorization_previews WHERE expires_at<?', (now().isoformat(),))
@@ -245,18 +258,27 @@ def create_preview(db, identity, month):
     return data | {'preview_token': token, 'expires_at': expiry}
 
 
-def apply_preview(db, identity, token):
+def apply_preview(db, identity, token, *, mode='backfill', rule_ids=None):
     lock(db)
     preview = db.execute('''SELECT * FROM categorization_previews WHERE token_hash=? AND household_id=? AND owner_id=? AND scope=?''', (hashlib.sha256(token.encode()).hexdigest(), *identity)).fetchone()
     if preview is None:
         raise HTTPException(404, 'Preview not found')
     if preview['consumed'] or preview['expires_at'] <= now().isoformat():
         raise HTTPException(409, 'This preview expired or was already applied. Preview again')
-    data, fingerprint = preview_data(db, identity, preview['month'])
+    try:
+        data, fingerprint = preview_data(db, identity, preview['month'], mode=mode, rule_ids=rule_ids)
+    except HTTPException as error:
+        if error.status_code != 422:
+            raise
+        raise HTTPException(409, 'The rule selection changed. Preview again before applying') from error
     if fingerprint != preview['fingerprint']:
         raise HTTPException(409, 'Transactions or rules changed. Preview again before applying')
     applied = 0
     for match in data['matches']:
-        applied += db.execute("UPDATE transactions SET category_id=?,category_source='automatic',categorization_rule_id=? WHERE id=? AND household_id=? AND owner_id=? AND scope=? AND category_id IS NULL AND category_source!='manual'", (match['budget_item_id'], match['rule_id'], match['transaction_id'], *identity)).rowcount
+        applied += db.execute("""UPDATE transactions SET category_id=?,category_source='automatic',categorization_rule_id=?
+            WHERE id=? AND household_id=? AND owner_id=? AND scope=? AND category_source!='manual'
+            AND income_entry_id IS NULL AND COALESCE(provider_role_override,provider_role)='ordinary'
+            AND (category_id IS NULL OR (? AND category_source='automatic'))""",
+            (match['budget_item_id'], match['rule_id'], match['transaction_id'], *identity, mode == 'rerun')).rowcount
     db.execute('UPDATE categorization_previews SET consumed=1 WHERE token_hash=?', (preview['token_hash'],))
     return {'month': data['month'], 'applied': applied, 'skipped': len(data['skipped'])}

@@ -8,7 +8,12 @@ function ribbon(x0, y0, x1, y1, height) {
   return `M${x0} ${y0} C${mid} ${y0},${mid} ${y1},${x1} ${y1} V${y1 + height} C${mid} ${y1 + height},${mid} ${y0 + height},${x0} ${y0 + height} Z`;
 }
 
-export default function Sankey({ income, groups, spent = false }) {
+export default function Sankey({
+  income,
+  groups,
+  spent = false,
+  actual = false,
+}) {
   const plot = useRef(null);
   const [width, setWidth] = useState(320);
   const gradient = useId();
@@ -43,8 +48,12 @@ export default function Sankey({ income, groups, spent = false }) {
   if (!hasBranches)
     return (
       <Empty
-        title="A picture of your plan"
-        description="Add income and budget items to see your money find its way home."
+        title={actual ? "No cash flow in this range" : "A picture of your plan"}
+        description={
+          actual
+            ? "Try a different date range or budget."
+            : "Add income and budget items to see your money find its way home."
+        }
         icon={ArrowLeftRight}
       />
     );
@@ -100,7 +109,7 @@ export default function Sankey({ income, groups, spent = false }) {
         <svg
           viewBox={`0 0 ${width} ${height + start * 2}`}
           role="img"
-          aria-label={`Cash flow: ${money(income)} expected income, ${money(allocated)} ${spent ? "spent" : "planned"}, ${money(left)} remaining${unfunded ? `, ${money(unfunded)} unfunded` : ""}. See the category breakdown for exact amounts.`}
+          aria-label={`Cash flow: ${money(income)} ${actual ? "received" : "expected income"}, ${money(allocated)} ${spent ? "spent" : "planned"}, ${money(left)} remaining${unfunded ? `, ${money(unfunded)} ${actual ? "above income" : "unfunded"}` : ""}. See the category breakdown for exact amounts.`}
         >
           <defs>
             <linearGradient id={gradient}>
@@ -145,7 +154,9 @@ export default function Sankey({ income, groups, spent = false }) {
                 rx="3"
                 fill="#bf7154"
               >
-                <title>{money(unfunded)} unfunded</title>
+                <title>
+                  {money(unfunded)} {actual ? "above income" : "unfunded"}
+                </title>
               </rect>
             </>
           )}
@@ -195,7 +206,7 @@ export default function Sankey({ income, groups, spent = false }) {
         <dl>
           {unfunded > 0 && (
             <div>
-              <dt>Unfunded</dt>
+              <dt>{actual ? "Spending above income" : "Unfunded"}</dt>
               <dd>{money(unfunded)}</dd>
             </div>
           )}

@@ -19,7 +19,7 @@ import {
   Progress,
   TransactionRow,
 } from "../components/ui.jsx";
-import Sankey from "../components/Sankey.jsx";
+import CashFlowCard from "../components/CashFlowCard.jsx";
 export default function Overview({
   scope,
   dash,
@@ -118,47 +118,16 @@ export default function Overview({
         />
       </div>
       <div className="overview-main-grid">
-        <section className="card flow-card">
-          <div className="card-heading">
-            <div>
-              <p className="eyebrow">FOLLOW THE FLOW</p>
-              <h2>Where your money goes</h2>
-            </div>
-            <div className="mini-toggle">
-              <button
-                className={!flowSpent ? "active" : ""}
-                aria-pressed={!flowSpent}
-                onClick={() => setFlowSpent(false)}
-              >
-                Plan
-              </button>
-              <button
-                className={flowSpent ? "active" : ""}
-                aria-pressed={flowSpent}
-                onClick={() => setFlowSpent(true)}
-              >
-                Activity
-              </button>
-            </div>
-          </div>
-          <Sankey
-            income={dash.income_cents || 0}
-            groups={flowGroups}
-            spent={flowSpent}
-          />
-          <div className="flow-footer">
-            <span>
-              <span className="legend-dot" />
-              {flowSpent
-                ? "Expected income → spending so far"
-                : "Income → your plan → every purpose"}
-            </span>
-            <button className="text-button" onClick={() => navigate("budget")}>
-              Shape your budget
-              <ArrowUpRight size={14} />
-            </button>
-          </div>
-        </section>
+        <CashFlowCard
+          scope={scope}
+          month={month}
+          income={dash.income_cents || 0}
+          groups={flowGroups}
+          spent={flowSpent}
+          onMode={setFlowSpent}
+          onBudget={() => navigate("budget")}
+          revision={dash}
+        />
         <section className="card upcoming-card">
           <div className="card-heading">
             <div>

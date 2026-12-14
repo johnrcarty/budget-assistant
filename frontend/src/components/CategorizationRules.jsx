@@ -50,6 +50,12 @@ export default function CategorizationRules({
   );
   const [deleting, setDeleting] = useState(null);
   const [preview, setPreview] = useState(null);
+  const [selectedRuleIds, setSelectedRuleIds] = useState(null);
+  const activeRules = rules.filter((rule) => rule.active);
+  const selectedRules = activeRules.filter(
+    (rule) => selectedRuleIds === null || selectedRuleIds.includes(rule.id),
+  );
+  const allSelected = selectedRules.length === activeRules.length;
   const query = `scope=${scope}&month=${month}`;
   const path = "categorization/rules";
 
@@ -121,16 +127,26 @@ export default function CategorizationRules({
     [ids[index], ids[index + step]] = [ids[index + step], ids[index]];
     changeRule("/reorder", "POST", { rule_ids: ids }, "Rule order updated.");
   }
-  async function previewExisting() {
+  function selectRules(ids) {
+    setSelectedRuleIds(ids);
+    setPreview(null);
+    setError("");
+  }
+  function toggleRule(id) {
+    const ids = selectedRules.map((rule) => rule.id);
+    const next = ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id];
+    selectRules(next.length === activeRules.length ? null : next);
+  }
+  async function previewExisting(options = {}) {
     setBusy(true);
     setError("");
     setPreview(null);
     try {
       const result = await api(`categorization/preview?scope=${scope}`, {
         method: "POST",
-        body: { month },
+        body: { month, ...options },
       });
-      if (mounted.current) setPreview(result);
+      if (mounted.current) setPreview({ ...result, options });
     } catch (failure) {
       if (mounted.current) setError(failure.message);
     } finally {
@@ -143,7 +159,7 @@ export default function CategorizationRules({
     try {
       const result = await api(`categorization/apply?scope=${scope}`, {
         method: "POST",
-        body: { preview_token: preview.preview_token },
+        body: { preview_token: preview.preview_token, ...preview.options },
       });
       if (mounted.current) {
         setPreview(null);
@@ -206,9 +222,8 @@ export default function CategorizationRules({
       <div className="item-drawer-content">
         <section className="item-drawer-section rules-intro">
           <p className="drawer-muted">
-            Rules are applied on sync and new transactions. Preview this month
-            to categorize other existing uncategorized entries. Manual choices
-            stay as they are.
+            Rules are applied on sync and new transactions. Saving or reordering
+            a rule does not change existing categories.
           </p>
           <p className="drawer-muted">
             The first matching active rule wins. Missing or archived items stay
@@ -445,18 +460,58 @@ export default function CategorizationRules({
             <h3>Existing transactions</h3>
           </div>
           <p className="drawer-muted">
-            Review uncategorized transactions in {monthLabel(month)}. Saving or
-            reordering a rule does not change existing categories.
+            Run again to review uncategorized and automatically categorized
+            transactions in {monthLabel(month)}. Manual choices, income links,
+            and transfers stay as they are. If no category can be assigned, the
+            existing one is kept.
           </p>
-          <Button
-            variant="secondary"
-            icon={SlidersHorizontal}
-            onClick={previewExisting}
-            busy={busy}
-            disabled={loading || !!editor || !!deleting}
-          >
-            Preview this month
-          </Button>
+          {activeRules.length > 0 && (
+            <details className="rule-skipped">
+              <summary>
+                {allSelected
+                  ? `All active rules selected (${activeRules.length})`
+                  : `${selectedRules.length} of ${activeRules.length} active rules selected`}
+              </summary>
+              <Button variant="ghost" onClick={() => selectRules(allSelected ? [] : null)}
+                disabled={busy || loading || !!editor || !!deleting}>
+                {allSelected ? "Clear selection" : "Select all active rules"}
+              </Button>
+              <ul>
+                {activeRules.map((rule) => (
+                  <li key={rule.id}>
+                    <label>
+                      <input type="checkbox"
+                        checked={selectedRuleIds === null || selectedRuleIds.includes(rule.id)}
+                        onChange={() => toggleRule(rule.id)}
+                        disabled={busy || loading || !!editor || !!deleting} />{" "}
+                      {rule.name} ({rule.merchant_text})
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          <div className="rule-list-actions">
+            <Button
+              variant="secondary"
+              icon={RefreshCw}
+              onClick={() => previewExisting({
+                mode: "rerun",
+                ...(!allSelected && { rule_ids: selectedRules.map((rule) => rule.id) }),
+              })}
+              busy={busy}
+              disabled={loading || !!editor || !!deleting || !selectedRules.length}
+            >
+              Run again
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => previewExisting()}
+              disabled={busy || loading || !!editor || !!deleting || !activeRules.length}
+            >
+              Preview uncategorized only
+            </Button>
+          </div>
           {editor && (
             <p className="drawer-muted rule-preview-help">
               Save or cancel the rule form before previewing.
@@ -464,6 +519,9 @@ export default function CategorizationRules({
           )}
           {preview && (
             <div className="rule-preview-result">
+              <p className="drawer-muted">
+                Preview only. Nothing changes until you apply.
+              </p>
               <p className="rule-preview-count" role="status">
                 <strong>
                   {preview.counts.matched} match
@@ -522,7 +580,7 @@ export default function CategorizationRules({
                 </Button>
               ) : (
                 <p className="drawer-muted">
-                  No eligible transactions match these rules.
+                  No category or rule changes to apply.
                 </p>
               )}
             </div>
