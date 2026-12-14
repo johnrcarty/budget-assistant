@@ -463,16 +463,23 @@ class TransactionPatch(BaseModel):
     provider_role_override: Literal['ordinary', 'bank_transfer'] | None = None
 
 
-class CategorizationRule(BaseModel):
-    name: str = Field(min_length=1, max_length=80)
+class MerchantCondition(BaseModel):
     merchant_text: str = Field(min_length=1, max_length=200)
     match_type: Literal['contains', 'exact'] = 'contains'
+
+    _nonblank_text = field_validator('merchant_text')(BudgetItem.nonblank_text.__func__)
+
+
+class CategorizationRule(MerchantCondition):
+    name: str = Field(min_length=1, max_length=80)
+    condition_mode: Literal['all', 'any'] = 'all'
+    extra_conditions: list[MerchantCondition] = Field(default_factory=list, max_length=9)
     direction: Literal['outflow', 'inflow', 'any'] = 'outflow'
     account_id: int | None = Field(default=None, ge=1, strict=True)
     budget_item_id: int = Field(ge=1, strict=True)
     active: bool = True
 
-    _nonblank_text = field_validator('name', 'merchant_text')(BudgetItem.nonblank_text.__func__)
+    _nonblank_name = field_validator('name')(BudgetItem.nonblank_text.__func__)
 
 
 class CategorizationRulePatch(BaseModel):
@@ -480,6 +487,8 @@ class CategorizationRulePatch(BaseModel):
     merchant_text: str | None = Field(default=None, min_length=1, max_length=200)
     match_type: Literal['contains', 'exact'] | None = None
     direction: Literal['outflow', 'inflow', 'any'] | None = None
+    condition_mode: Literal['all', 'any'] | None = None
+    extra_conditions: list[MerchantCondition] | None = Field(default=None, max_length=9)
     account_id: int | None = Field(default=None, ge=1, strict=True)
     budget_item_id: int | None = Field(default=None, ge=1, strict=True)
     active: bool | None = None

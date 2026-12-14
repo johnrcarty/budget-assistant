@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 
 from backend import simplefin
-from backend.database import connect
+from backend.database import connect, initialize
 from test_account_debt_history import home, feed
 
 
@@ -39,6 +39,54 @@ def preview(client, actor):
 def ledger(client, actor, month='2026-10'):
     return client.get('/api/transactions', headers=actor,
                       params={'month': month}).json()
+
+
+def test_doordash_preview_identifies_missing_destination_and_retargeting_works(home):
+    _, client, owner, _, _ = home
+    delivery = client.post('/api/budget/items?month=2026-09', headers=owner,
+                           json={'name': 'Delivery', 'group_name': 'Food'}).json()
+    restaurants = target(client, owner, 'Restaurants')
+    saved = rule(client, owner, delivery, name='DoorDash', merchant_text='DoorDash')
+    transaction = purchase(client, owner, description='POS DEBIT DD *DOORDASH 855-431', pending=True)
+    assert transaction['category_id'] is None
+    skipped = next(r for r in preview(client, owner)['skipped'] if r['transaction_id'] == transaction['id'])
+    assert (skipped['reason'], skipped.get('rule_name')) == ('target_missing_in_month', 'DoorDash')
+    response = client.patch(f"/api/categorization/rules/{saved['id']}?month=2026-10",
+                            headers=owner, json={'budget_item_id': restaurants['id']})
+    assert response.json()['target_available']
+    assert preview(client, owner)['matches'][0]['budget_item_id'] == restaurants['id']
+
+
+def test_rule_matches_any_alias_or_all_conditions(home):
+    _, client, owner, _, _ = home
+    restaurants = target(client, owner, 'Restaurants')
+    saved = rule(client, owner, restaurants, merchant_text='DoorDash', condition_mode='any',
+                 extra_conditions=[{'merchant_text': 'Door Dash', 'match_type': 'contains'},
+                                   {'merchant_text': 'DD', 'match_type': 'exact'}])
+    for name in ('POS DD *DOORDASH', 'POS DOOR DASH', 'dd'):
+        assert purchase(client, owner, description=name)['category_id'] == restaurants['id']
+    assert purchase(client, owner, description='DD unrelated')['category_id'] is None
+    assert purchase(client, owner, description='POS DOOR DASH', amount_cents=100)['category_id'] is None
+    response = client.patch(f"/api/categorization/rules/{saved['id']}", headers=owner,
+                            json={'condition_mode': 'all', 'extra_conditions': [{'merchant_text': 'market'}]})
+    assert response.status_code == 200
+    assert response.json()['condition_mode'] == 'all'
+    assert purchase(client, owner, description='POS DOORDASH')['category_id'] is None
+    assert purchase(client, owner, description='POS DOORDASH MARKET')['category_id'] == restaurants['id']
+
+
+def test_existing_single_condition_rule_survives_schema_upgrade(home):
+    app, client, owner, _, _ = home
+    item = target(client, owner)
+    saved = rule(client, owner, item)
+    with connect(app.state.db_path) as db:
+        db.execute('ALTER TABLE categorization_rules DROP COLUMN extra_conditions')
+        db.execute('ALTER TABLE categorization_rules DROP COLUMN condition_mode')
+    initialize(app.state.db_path)
+    initialize(app.state.db_path)
+    result = client.get('/api/categorization/rules?month=2026-10', headers=owner).json()[0]
+    assert (result['id'], result['condition_mode'], result['extra_conditions']) == (saved['id'], 'all', [])
+    assert purchase(client, owner)['category_id'] == item['id']
 
 
 def test_literal_normalization_priority_direction_and_exact_account_filter(home):
