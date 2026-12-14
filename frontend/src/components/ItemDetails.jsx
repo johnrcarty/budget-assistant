@@ -98,12 +98,14 @@ export default function ItemDetails({
   }, [path, query, revision]);
 
   async function write(suffix, method, body, message, after) {
+    const manualPayment =
+      transactionMode === "payment" && suffix === "transactions";
     setBusy(true);
     setError("");
     setErrorSection(
       suffix === "due"
         ? "due"
-        : suffix === "payment"
+        : suffix === "payment" || manualPayment
           ? "payment"
           : "transactions",
     );
@@ -117,7 +119,14 @@ export default function ItemDetails({
       await onChanged();
       return result;
     } catch (failure) {
-      if (mounted.current) setError(failure.message);
+      if (mounted.current) {
+        setError(
+          manualPayment && failure.outcomeUnknown
+            ? "Couldn’t confirm the save. Reopen this item and check its transactions before trying again."
+            : failure.message,
+        );
+        if (manualPayment && failure.outcomeUnknown) setTransactionMode(null);
+      }
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -242,7 +251,7 @@ export default function ItemDetails({
       "transactions",
       "POST",
       {
-        description: values.description,
+        description: values.description || (details?.item || initialItem).name,
         amount_cents:
           cents(values.amount) * (values.direction === "income" ? 1 : -1),
         date: values.date,
@@ -250,7 +259,9 @@ export default function ItemDetails({
         ...(values.account_id ? { account_id: Number(values.account_id) } : {}),
         pending: false,
       },
-      "Transaction added and linked.",
+      transactionMode === "payment"
+        ? "Payment recorded."
+        : "Transaction added and linked.",
       () => setTransactionMode(null),
     );
   }
@@ -578,9 +589,78 @@ export default function ItemDetails({
                     </Button>
                   </div>
                   <p className="drawer-muted item-due-help">
-                    You confirm paid status. Linking a transaction does not
-                    change it.
+                    Paid status is separate from spending, so you can record
+                    partial payments.
                   </p>
+                  {transactionMode === "payment" ? (
+                    <form
+                      className="item-drawer-form"
+                      onSubmit={addTransaction}
+                    >
+                      <fieldset disabled={busy}>
+                        <legend className="sr-only">
+                          Record a manual payment
+                        </legend>
+                        <div className="form-grid">
+                          <Field label="Amount paid">
+                            <div className="money-input">
+                              <span>$</span>
+                              <input
+                                name="amount"
+                                type="number"
+                                required
+                                min="0.01"
+                                step="0.01"
+                                placeholder="0.00"
+                              />
+                            </div>
+                          </Field>
+                          <Field label="Payment date">
+                            <input
+                              name="date"
+                              type="date"
+                              required
+                              min={`${month}-01`}
+                              max={dateMax}
+                              defaultValue={transactionDate}
+                            />
+                          </Field>
+                        </div>
+                        <p className="drawer-muted">
+                          Adds a manual expense. If this payment imports later,
+                          remove the manual entry before linking the bank
+                          transaction.
+                        </p>
+                        <div className="item-drawer-form-actions">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            onClick={() => {
+                              setTransactionMode(null);
+                              setError("");
+                            }}
+                          >
+                            Cancel
+                          </Button>
+                          <Button type="submit" busy={busy}>
+                            Save payment
+                          </Button>
+                        </div>
+                      </fieldset>
+                    </form>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={() => {
+                        setError("");
+                        setTransactionMode("payment");
+                      }}
+                    >
+                      Record amount paid
+                    </Button>
+                  )}
                   {operationError("payment")}
                 </section>
                 <section
