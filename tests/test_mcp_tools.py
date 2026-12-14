@@ -149,7 +149,7 @@ def test_catalog_schemas_are_closed_at_every_input_object():
     for name, tool in TOOLS.items():
         schema = tool.input_schema
         assert tool.description
-        assert tool.read_only == name.startswith(('get_', 'list_'))
+        assert tool.read_only == name.startswith(('get_', 'list_', 'search_'))
         assert schema['type'] == 'object'
         for definition in [schema, *schema.get('$defs', {}).values()]:
             assert definition['type'] == 'object'

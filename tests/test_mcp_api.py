@@ -105,6 +105,60 @@ def test_mcp_uses_existing_fastapi_scope_and_validates_request_size(client):
     assert 'income_cents' in str(result) and not result.get('isError')
 
 
+def test_mcp_search_filters_before_pagination_and_stays_in_scope(client):
+    credential = token(client, ALICE, access='read')
+    for owner, scope, description, when in (
+        (ALICE, 'household', 'APPLE.COM/BILL lower', '2026-09-30'),
+        (ALICE, 'household', 'Apple.com/bill upper', '2026-10-02'),
+        (ALICE, 'household', 'Apple outside range', '2026-10-03'),
+        (ALICE, 'household', 'Unrelated', '2026-10-02'),
+        (BOB, 'personal', 'Apple private', '2026-10-02'),
+    ):
+        response = client.post(f'/api/transactions?scope={scope}', headers=owner,
+                               json={'description': description, 'date': when, 'amount_cents': -1200})
+        assert response.status_code == 201
+    params = dict(query='apple', start_date='2026-09-30', end_date='2026-10-02', limit=1)
+    page = run(client, credential, 'search_transactions', **params)
+    assert not page.get('isError'), page
+    page = page['structuredContent']
+    assert page['total'] == 2 and page['next_offset'] == 1
+    assert page['items'][0]['description'] == 'Apple.com/bill upper'
+    second = run(client, credential, 'search_transactions', **params, offset=1)['structuredContent']
+    assert second['items'][0]['description'] == 'APPLE.COM/BILL lower' and second['next_offset'] is None
+    assert run(client, credential, 'search_transactions', query='%')['structuredContent']['total'] == 0
+    assert run(client, credential, 'search_transactions', start_date='2026-10-03', end_date='2026-10-02')['isError']
+    assert run(client, credential, 'search_transactions', query='apple', scope='personal')['isError']
+
+
+def test_mcp_creates_or_rule_without_backfill_and_manual_assignment_is_protected(client):
+    write = token(client, ALICE)
+    read = token(client, ALICE, access='read')
+    group = run(client, write, 'add_budget_category', body={'name': 'Food'})['structuredContent']
+    item = run(client, write, 'add_budget_item', month='2026-10', body={
+        'name': 'Delivery', 'budget_category_id': group['id'],
+    })['structuredContent']
+    args = dict(month='2026-10', body={
+        'name': 'Delivery aliases', 'merchant_text': 'DoorDash', 'condition_mode': 'any',
+        'extra_conditions': [{'merchant_text': 'Door Dash'}], 'budget_item_id': item['id'],
+    })
+    old = run(client, write, 'add_transaction', body={
+        'description': 'POS Door Dash', 'date': '2026-10-01', 'amount_cents': -1300,
+    })['structuredContent']
+    assert run(client, read, 'add_categorization_rule', **args)['isError']
+    saved = run(client, write, 'add_categorization_rule', **args)
+    assert not saved.get('isError'), saved
+    rules = run(client, read, 'list_categorization_rules', month='2026-10')['structuredContent']['items']
+    assert len(rules) == 1 and rules[0]['name'] == 'Delivery aliases' and rules[0]['target_available']
+    assert run(client, read, 'get_transaction', transaction_id=old['id'])['structuredContent']['category_id'] is None
+    assert not run(client, write, 'link_transaction_to_budget_item', transaction_id=old['id'], item_id=item['id'], body={}).get('isError')
+    manual = run(client, read, 'get_transaction', transaction_id=old['id'])['structuredContent']
+    assert manual['category_id'] == item['id'] and manual['category_source'] == 'manual'
+    new = run(client, write, 'add_transaction', body={
+        'description': 'POS Door Dash', 'date': '2026-10-02', 'amount_cents': -1300,
+    })['structuredContent']
+    assert new['category_id'] == item['id'] and new['category_source'] == 'automatic'
+
+
 def test_mcp_tracks_biweekly_installments_on_separate_accounts(client):
     credential = token(client, ALICE)
     for name, cents, expected_count, anchor in [('Credit Fresh 1', 6610, 3, '2026-10-02'),
