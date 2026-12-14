@@ -105,6 +105,54 @@ def test_mcp_uses_existing_fastapi_scope_and_validates_request_size(client):
     assert 'income_cents' in str(result) and not result.get('isError')
 
 
+def test_mcp_tracks_biweekly_installments_on_separate_accounts(client):
+    credential = token(client, ALICE)
+    for name, cents, expected_count, anchor in [('Credit Fresh 1', 6610, 3, '2026-10-02'),
+                                                ('Affirm 1', 9489, 2, '2026-10-09')]:
+        account = run(client, credential, 'add_account', body={
+            'name': name, 'kind': 'loan', 'debt_type': 'personal', 'balance_cents': 80000,
+        })['structuredContent']
+        response = run(client, credential, 'set_account_payment_schedule', account_id=account['id'],
+                       month='2026-10', body={'cadence': 'biweekly', 'anchor_date': anchor,
+                                             'effective_from': '2026-10-01', 'amount_cents': cents})
+        assert not response.get('isError'), response
+        items = client.get('/api/budget/items?month=2026-10', headers=ALICE).json()
+        item = next(i for i in items if i.get('managed_account_id') == account['id'])
+        assert item['planned_cents'] == expected_count * cents
+        bills = client.get('/api/bills', headers=ALICE).json()
+        assert len([b for b in bills if b.get('debt_account_id') == account['id'] and b['due_date'][:7] == '2026-10']) == expected_count
+
+
+def test_mcp_manages_student_loan_rollup_without_double_counting(client):
+    credential = token(client, ALICE, 'personal')
+    other = token(client, BOB, 'personal')
+    read_only = token(client, ALICE, 'personal', access='read')
+
+    def loan(name, balance):
+        return run(client, credential, 'add_account', body={
+            'name': name, 'kind': 'loan', 'debt_type': 'student', 'balance_cents': balance,
+        })['structuredContent']['id']
+
+    total = loan('Servicer total', 100000)
+    children = [loan(f'Loan {number}', 10000) for number in range(1, 11)]
+    plan = {'name': 'Education', 'borrower': 'Alice', 'servicer': 'Servicer',
+            'valuation_mode': 'servicer_total', 'reported_account_id': total, 'child_account_ids': children}
+    assert run(client, read_only, 'add_student_loan_group', body=plan)['isError']
+    assert run(client, other, 'add_student_loan_group', body=plan)['isError']
+    group = run(client, credential, 'add_student_loan_group', body=plan)['structuredContent']
+    response = run(client, credential, 'update_student_loan_group', group_id=group['id'], body=plan | {'name': 'Alice’s student loans'})
+    assert not response.get('isError'), response
+    groups = run(client, read_only, 'list_student_loan_groups')['structuredContent']['items']
+    assert [(g['id'], g['name']) for g in groups] == [(group['id'], 'Alice’s student loans')]
+    accounts = run(client, read_only, 'list_accounts')['structuredContent']['items']
+    assert {a['id']: a['net_worth_included'] for a in accounts} == {total: True, **dict.fromkeys(children, False)}
+    edited = run(client, credential, 'update_account', account_id=children[0], body={'balance_cents': 9500, 'apr_basis_points': 525})
+    assert edited['structuredContent']['balance_cents'] == 9500
+    assert edited['structuredContent']['apr_basis_points'] == 525
+    assert not run(client, read_only, 'get_account_history', account_id=children[0]).get('isError')
+    assert run(client, other, 'get_account_history', account_id=children[0])['isError']
+
+
 def test_official_mcp_client_discovers_tools_and_uses_the_same_data_as_rest(tmp_path, monkeypatch):
     monkeypatch.setenv('BUDGET_AUTH_MODE', 'ingress')
     monkeypatch.setenv('BUDGET_LOCAL_AUTH', 'false')
