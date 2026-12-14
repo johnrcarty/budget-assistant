@@ -53,6 +53,35 @@ class TransactionQuery(MonthQuery, Page):
     include_transfers: bool = False
 
 
+class TransactionSearch(Arguments):
+    query: str | None = Field(None, min_length=1, max_length=200,
+                              description='Literal text in the merchant description or account name.')
+    start_date: str | None = Field(None, pattern=r'^\d{4}-\d{2}-\d{2}$', description='Inclusive YYYY-MM-DD.')
+    end_date: str | None = Field(None, pattern=r'^\d{4}-\d{2}-\d{2}$', description='Inclusive YYYY-MM-DD.')
+    account_id: RecordId | None = None
+    include_transfers: bool = False
+    limit: int = Field(50, ge=1, le=200)
+    offset: int = Field(0, ge=0, le=2**63 - 1, description='Use next_offset from the previous page.')
+
+    @model_validator(mode='after')
+    def require_filter(self):
+        if any(getattr(self, key) is None for key in self.model_fields_set):
+            raise ValueError('Omit filters that are not needed instead of submitting null')
+        if not (self.query or self.start_date or self.end_date or self.account_id):
+            raise ValueError('Provide search text, a date bound, or an account ID')
+        return self
+
+
+class RuleMerchantCondition(models.MerchantCondition, Arguments):
+    pass
+
+
+class RuleBody(models.CategorizationRule, Arguments):
+    account_id: RecordId | None = None
+    budget_item_id: RecordId
+    extra_conditions: list[RuleMerchantCondition] = Field(default_factory=list, max_length=9)
+
+
 class PatchBody(Arguments):
     model_config = ConfigDict(json_schema_extra={'minProperties': 1})
 
@@ -175,6 +204,11 @@ TOOLS: dict[str, Tool] = {
         'List one month’s transactions, newest first. Bank transfers are excluded by default. Returns a page.',
         'GET', '/api/transactions', TransactionQuery,
     ),
+    'search_transactions': Tool(
+        'Search transaction inbox descriptions or accounts across months. Supports inclusive date bounds and account ID. '
+        'Transfers and sweeps are excluded by default. Returns newest matching records and next_offset.',
+        'GET', '/api/transactions/search', TransactionSearch,
+    ),
     'get_transaction': Tool(
         'Get a single transaction and its budget or income assignment.',
         'GET', '/api/transactions/{transaction_id}', TransactionId, ('transaction_id',),
@@ -182,6 +216,10 @@ TOOLS: dict[str, Tool] = {
     'list_accounts': Tool(
         'List active accounts with balances, currencies, and payment schedule summaries.',
         'GET', '/api/accounts', MonthQuery,
+    ),
+    'list_categorization_rules': Tool(
+        'List the scoped rules in priority order with the destination status for the selected month.',
+        'GET', '/api/categorization/rules', MonthQuery,
     ),
     'get_income': Tool(
         'Get one month’s planned income, recurring sources, and actual received amounts.',
@@ -192,6 +230,10 @@ TOOLS: dict[str, Tool] = {
         'PATCH', '/api/bills/{bill_id}', BillId, ('bill_id',), models.BillPatch, mark_paid=True,
     ),
     **dict([
+        _write('add_categorization_rule', 'Create a scoped rule for an active budget item in the selected month. '
+               'Use condition_mode any (OR) for merchant aliases or all (AND) for required conditions. '
+               'Does not apply the rule to existing transactions. Check existing rules before adding a duplicate.',
+               'POST', '/api/categorization/rules', models.CategorizationRule, RuleBody, query=MonthQuery),
         _write('add_budget_item', 'Add a budget item to an existing category for the selected month.',
                'POST', '/api/budget/items', models.BudgetItem,
                _body(models.BudgetItem, 'name', 'budget_category_id', 'planned_cents', required=('budget_category_id',)),
@@ -239,8 +281,8 @@ TOOLS: dict[str, Tool] = {
         _write('update_account', 'Edit an account’s display name or institution label, not its balance or connection.',
                'PATCH', '/api/accounts/{account_id}', models.AccountPatch,
                _body(models.AccountPatch, 'name', 'institution', patch=True), path_fields=('account_id',)),
-        _write('link_transaction_to_budget_item', 'Assign a transaction to a monthly budget item. '
-               'Set replace_existing only to deliberately replace a prior assignment; use an empty body otherwise.',
+        _write('link_transaction_to_budget_item', 'Manually categorize a transaction to a same-month budget item. '
+               'Rules cannot overwrite this assignment. Set replace_existing only to deliberately move a prior assignment; use an empty body otherwise.',
                'POST', '/api/budget/items/{item_id}/transactions/{transaction_id}/link', models.ItemTransactionLink,
                _body(models.ItemTransactionLink, 'replace_existing'), path_fields=('item_id', 'transaction_id')),
         _write('link_transaction_to_income', 'Assign a positive deposit to an existing planned income entry. '

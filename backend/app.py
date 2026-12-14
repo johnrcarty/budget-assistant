@@ -321,17 +321,21 @@ def transaction_payload(row, allocations=None):
             allocations or {'splits': [], 'splits_stale': False})
 
 
-def transactions_for(db, identity, month, limit=None, include_transfers=False):
-    start, end = month_bounds(month)
-    sql = '''SELECT t.*,i.name category_name,CASE WHEN t.account_id IS NULL THEN 'USD' ELSE a.currency END currency,a.id scoped_account_id,a.kind account_kind,a.archived account_archived,
-             e.id joined_income_id,e.name income_name,e.month income_month,e.date income_date
-             FROM transactions t LEFT JOIN budget_items i ON i.id=t.category_id
+_TRANSACTION_INBOX_FROM = '''FROM transactions t LEFT JOIN budget_items i ON i.id=t.category_id
              AND i.household_id=t.household_id AND i.owner_id=t.owner_id AND i.scope=t.scope
              LEFT JOIN accounts a ON a.id=t.account_id AND a.household_id=t.household_id AND a.owner_id=t.owner_id AND a.scope=t.scope
              LEFT JOIN income_entries e ON e.id=t.income_entry_id AND e.household_id=t.household_id AND e.owner_id=t.owner_id AND e.scope=t.scope
-             WHERE t.household_id=? AND t.owner_id=? AND t.scope=? AND t.date>=? AND t.date<?
-             AND (t.account_id IS NULL OR a.kind IN ('checking','savings','credit'))
-             '''
+             WHERE t.household_id=? AND t.owner_id=? AND t.scope=?
+             AND (t.account_id IS NULL OR a.kind IN ('checking','savings','credit'))'''
+_TRANSACTION_INBOX_SELECT = '''SELECT t.*,i.name category_name,
+    CASE WHEN t.account_id IS NULL THEN 'USD' ELSE a.currency END currency,
+    a.id scoped_account_id,a.kind account_kind,a.archived account_archived,
+    e.id joined_income_id,e.name income_name,e.month income_month,e.date income_date '''
+
+
+def transactions_for(db, identity, month, limit=None, include_transfers=False):
+    start, end = month_bounds(month)
+    sql = _TRANSACTION_INBOX_SELECT + _TRANSACTION_INBOX_FROM + ' AND t.date>=? AND t.date<?'
     if not include_transfers:
         sql += " AND COALESCE(t.provider_role_override,t.provider_role)='ordinary'"
     sql += ' ORDER BY t.date DESC,t.id DESC'
@@ -339,11 +343,44 @@ def transactions_for(db, identity, month, limit=None, include_transfers=False):
     if limit is not None:
         sql += ' LIMIT ?'
         parameters += (limit,)
+    return transaction_results(db, sql, parameters)
+
+
+def transaction_results(db, sql, parameters):
     if not db.in_transaction:
         db.execute('BEGIN')
     rows = db.execute(sql, parameters).fetchall()
     splits = transaction_splits.payloads(db, [row['id'] for row in rows])
     return [transaction_payload(row, splits.get(row['id'])) for row in rows]
+
+
+def search_transactions(db, identity, query, start_date, end_date, account_id, include_transfers, limit, offset):
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(422, 'Start date must be on or before end date')
+    query = query.strip() if query is not None else None
+    if query == '' or not (query or start_date or end_date or account_id):
+        raise HTTPException(422, 'Enter search text, a date bound, or an account ID')
+    conditions = _TRANSACTION_INBOX_FROM
+    parameters = list(identity)
+    if not include_transfers:
+        conditions += " AND COALESCE(t.provider_role_override,t.provider_role)='ordinary'"
+    for value, condition in ((start_date, 't.date>=?'), (end_date, 't.date<=?')):
+        if value is not None:
+            conditions += ' AND ' + condition
+            parameters.append(value.isoformat())
+    if account_id is not None:
+        conditions += ' AND a.id=?'
+        parameters.append(account_id)
+    if query:
+        conditions += " AND (instr(lower(t.description),lower(?))>0 OR instr(lower(COALESCE(a.name,t.account_name)),lower(?))>0)"
+        parameters.extend((query, query))
+    if not db.in_transaction:
+        db.execute('BEGIN')
+    total = db.execute('SELECT count(*) ' + conditions, parameters).fetchone()[0]
+    items = transaction_results(db, _TRANSACTION_INBOX_SELECT + conditions + ' ORDER BY t.date DESC,t.id DESC LIMIT ? OFFSET ?',
+                                (*parameters, limit, offset))
+    next_offset = offset + len(items)
+    return {'items': items, 'total': total, 'next_offset': next_offset if next_offset < total else None}
 
 
 def transaction_by_id(db, transaction_id, identity):
@@ -972,6 +1009,17 @@ def create_app(data_dir: str | Path | None = None, *, today=None) -> FastAPI:
                      include_transfers: bool = False, user=Depends(current_user)):
         with connect(db_path) as db:
             return transactions_for(db, scope_identity(user, scope), month or local_today(request, user).strftime('%Y-%m'), include_transfers=include_transfers)
+
+    @app.get('/api/transactions/search')
+    def transaction_search(scope: Literal['household', 'personal'] = 'household',
+                           query: str | None = Query(None, max_length=200),
+                           start_date: date | None = None, end_date: date | None = None,
+                           account_id: int | None = Query(None, ge=1, le=2**63 - 1),
+                           include_transfers: bool = False, limit: int = Query(50, ge=1, le=200),
+                           offset: int = Query(0, ge=0, le=2**63 - 1), user=Depends(current_user)):
+        with connect(db_path) as db:
+            return search_transactions(db, scope_identity(user, scope), query, start_date, end_date,
+                                       account_id, include_transfers, limit, offset)
 
     @app.get('/api/transactions/{transaction_id}')
     def transaction_details(transaction_id: int, scope: Literal['household', 'personal'] = 'household', user=Depends(current_user)):
