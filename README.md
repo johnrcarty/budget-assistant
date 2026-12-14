@@ -220,6 +220,8 @@ The group's APR is weighted by the outstanding balances of loans with a recorded
 
 Payment schedules remain attached to real accounts. Grouping loans does not create another payment or stop existing schedules; check the schedule hint if both the servicer total and child loans have payment plans. Detaching a loan or archiving a group preserves its last net-worth inclusion choice. You can explicitly restore inclusion for an ungrouped account in its details.
 
+An MCP client with a write token can create accounts with debt terms, edit recorded balances and debt details, configure per-account payment schedules, and create or update student-loan groups. The schedule amount is **per payment**, not per month; for installment plans, create one account and schedule per agreement. Before turning on an account schedule, check for any existing manual budget lines or reminders for the same debt. Read-only or read/write tokens can list groups and view account history in their own scope. These tools do not send payments, connect banks, or archive accounts.
+
 ## Verify
 
 ```bash

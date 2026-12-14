@@ -44,6 +44,10 @@ class TransactionId(Arguments):
     transaction_id: RecordId
 
 
+class AccountId(Arguments):
+    account_id: RecordId
+
+
 class Page(Arguments):
     limit: int = Field(default=50, ge=1, le=200, description='Maximum rows to return.')
     offset: int = Field(default=0, ge=0, description='Use next_offset from the previous page.')
@@ -177,6 +181,10 @@ def _write(
 
 
 _income_entry = _body(models.IncomeEntry, 'name', 'amount_cents', 'date', nullable=('date',))
+_debt_details = ('debt_type', 'original_balance_cents', 'apr_basis_points', 'opened_date',
+                 'term_months', 'notes', 'accrued_interest_cents', 'accrued_interest_as_of')
+_loan_group = _body(models.StudentLoanGroup, 'name', 'borrower', 'servicer', 'currency', 'valuation_mode',
+                    'reported_account_id', 'child_account_ids', nullable=('reported_account_id',))
 
 
 TOOLS: dict[str, Tool] = {
@@ -220,6 +228,14 @@ TOOLS: dict[str, Tool] = {
     'list_categorization_rules': Tool(
         'List the scoped rules in priority order with the destination status for the selected month.',
         'GET', '/api/categorization/rules', MonthQuery,
+    ),
+    'get_account_history': Tool(
+        'Read one account’s balance observations and its net worth history.',
+        'GET', '/api/accounts/{account_id}/history', AccountId, ('account_id',),
+    ),
+    'list_student_loan_groups': Tool(
+        'List student loan groups, their counted balance source, and individual member loans.',
+        'GET', '/api/student-loan-groups', MonthQuery,
     ),
     'get_income': Tool(
         'Get one month’s planned income, recurring sources, and actual received amounts.',
@@ -277,10 +293,25 @@ TOOLS: dict[str, Tool] = {
                path_fields=('entry_id',)),
         _write('add_account', 'Create a manually tracked account. Does not connect to a bank.',
                'POST', '/api/accounts', models.Account,
-               _body(models.Account, 'name', 'institution', 'kind', 'balance_cents', 'currency')),
-        _write('update_account', 'Edit an account’s display name or institution label, not its balance or connection.',
+               _body(models.Account, 'name', 'institution', 'kind', 'balance_cents', 'currency', *_debt_details)),
+        _write('update_account', 'Edit one account’s labels, recorded balance, or debt details. '
+               'A later bank sync can refresh a connected balance. Does not change its bank connection.',
                'PATCH', '/api/accounts/{account_id}', models.AccountPatch,
-               _body(models.AccountPatch, 'name', 'institution', patch=True), path_fields=('account_id',)),
+               _body(models.AccountPatch, 'name', 'institution', 'balance_cents', *_debt_details,
+                     patch=True, nullable=_debt_details), path_fields=('account_id',)),
+        _write('set_account_payment_schedule', 'Set or stop an individual debt account’s payment schedule. '
+               'Amount is per payment. Biweekly means every 14 days from the anchor date. '
+               'Set active=false to stop future payments. Does not send money; can generate budget items and bill reminders.',
+               'PUT', '/api/accounts/{account_id}/payment-schedule', models.DebtPaymentSchedule,
+               _body(models.DebtPaymentSchedule, 'amount_cents', 'cadence', 'anchor_date', 'day1', 'day2',
+                     'active', 'effective_from'), path_fields=('account_id',), query=MonthQuery),
+        _write('add_student_loan_group', 'Group student loans for one borrower and servicer. '
+               'Choose individual_loans for a roll-up or servicer_total to count a separate reported balance once.',
+               'POST', '/api/student-loan-groups', models.StudentLoanGroup, _loan_group, query=MonthQuery),
+        _write('update_student_loan_group', 'Replace the group details and full member list. Read the existing group first. '
+               'Preserve existing members unless asked to detach them; choose the authoritative balance source explicitly.',
+               'PUT', '/api/student-loan-groups/{group_id}', models.StudentLoanGroup, _loan_group,
+               path_fields=('group_id',), query=MonthQuery),
         _write('link_transaction_to_budget_item', 'Manually categorize a transaction to a same-month budget item. '
                'Rules cannot overwrite this assignment. Set replace_existing only to deliberately move a prior assignment; use an empty body otherwise.',
                'POST', '/api/budget/items/{item_id}/transactions/{transaction_id}/link', models.ItemTransactionLink,
