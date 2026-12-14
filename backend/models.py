@@ -463,6 +463,15 @@ class TransactionPatch(BaseModel):
     provider_role_override: Literal['ordinary', 'bank_transfer'] | None = None
 
 
+class TransactionSplit(BaseModel):
+    budget_item_id: int = Field(gt=0, le=2**63 - 1, strict=True)
+    amount_cents: int = Field(gt=0, le=10**13, strict=True)
+
+
+class TransactionSplits(BaseModel):
+    splits: list[TransactionSplit] = Field(max_length=10)
+
+
 class MerchantCondition(BaseModel):
     merchant_text: str = Field(min_length=1, max_length=200)
     match_type: Literal['contains', 'exact'] = 'contains'

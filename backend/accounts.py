@@ -341,6 +341,7 @@ def archive_account(db, identity, account_id, today):
     # existing spending remain too; blank projections can be removed safely.
     db.execute('''DELETE FROM budget_items WHERE managed_account_id=? AND month>? AND NOT EXISTS
                   (SELECT 1 FROM transactions t WHERE t.category_id=budget_items.id) AND NOT EXISTS
+                  (SELECT 1 FROM transaction_splits s WHERE s.live_item_id=budget_items.id) AND NOT EXISTS
                   (SELECT 1 FROM bills b WHERE b.budget_item_id=budget_items.id)''', (account_id, today.strftime('%Y-%m')))
 
 

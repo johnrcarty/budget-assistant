@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 from fastapi import HTTPException
 
-from . import categories
+from . import categories, transaction_splits
 
 
 def ensure_lineages(db, identity=None):
@@ -280,6 +280,7 @@ def link_transaction(db, identity, item_id, transaction_id, replace_existing=Fal
         db.execute('BEGIN IMMEDIATE')
     item = require_item(db, identity, item_id)
     transaction = require_transaction(db, identity, transaction_id)
+    transaction_splits.require_unsplit(db, transaction_id)
     validate_transaction(db, identity, item, transaction)
     if unlink:
         if transaction['category_id'] != item_id:
@@ -320,6 +321,7 @@ def transaction_payload(row):
     from .categorization import provenance
     return {key: row[key] for key in ('id', 'description', 'amount_cents', 'date', 'account_name', 'category_id', 'category_name')} | {
         'pending': bool(row['pending']), 'currency': row['currency'] if 'currency' in row.keys() else 'USD',
+        'is_split': bool(row['is_split']),
         'transaction_role': row['provider_role_override'] or row['provider_role']} | provenance(row)
 
 
@@ -341,10 +343,14 @@ def details(db, identity, item_id, today):
            'bucket': ('paid' if bill['paid'] else bill_bucket(bill['due_date'], today)) if bill else None,
            'amount_cents': bill['amount_cents'] if bill else None,
            'can_adopt_existing_bill': db.execute('SELECT 1 FROM bills WHERE budget_item_lineage_id=? LIMIT 1', (item['lineage_id'],)).fetchone() is None}
-    linked = [transaction_payload(row) for row in db.execute('''SELECT t.*,i.name category_name,COALESCE(a.currency,'USD') currency FROM transactions t
-                  JOIN budget_items i ON i.id=t.category_id AND i.household_id=t.household_id AND i.owner_id=t.owner_id AND i.scope=t.scope
+    linked = [transaction_payload(row) for row in db.execute('''SELECT t.id,t.description,t.date,t.account_name,t.pending,
+                  t.allocation_cents amount_cents,i.id category_id,i.name category_name,COALESCE(a.currency,'USD') currency,
+                  t.provider_role,t.provider_role_override,t.category_source,t.categorization_rule_id,
+                  EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id=t.id) is_split
+                  FROM budget_transaction_allocations t
+                  JOIN budget_items i ON i.id=t.allocation_item_id AND i.household_id=t.household_id AND i.owner_id=t.owner_id AND i.scope=t.scope
                   LEFT JOIN accounts a ON a.id=t.account_id AND a.household_id=t.household_id AND a.owner_id=t.owner_id AND a.scope=t.scope
-                  WHERE t.household_id=? AND t.owner_id=? AND t.scope=? AND t.category_id=? AND substr(t.date,1,7)=?
+                  WHERE t.household_id=? AND t.owner_id=? AND t.scope=? AND t.allocation_item_id=? AND substr(t.date,1,7)=?
                   AND t.income_entry_id IS NULL
                   AND (t.account_id IS NULL OR a.id IS NOT NULL)
                   ORDER BY t.date DESC,t.id DESC''', (*identity, item_id, item['month']))]
@@ -358,9 +364,9 @@ def details(db, identity, item_id, today):
         month = f'{index // 12 + 1:04d}-{index % 12 + 1:02d}'
         plan = db.execute('''SELECT COALESCE(SUM(planned_cents),0) planned_cents,COUNT(*) count FROM budget_items
                             WHERE household_id=? AND owner_id=? AND scope=? AND lineage_id=? AND month=?''', (*identity, item['lineage_id'], month)).fetchone()
-        totals = db.execute('''SELECT COALESCE(SUM(-t.amount_cents),0) spent_cents,
-                              COALESCE(SUM(CASE WHEN t.pending=1 THEN -t.amount_cents ELSE 0 END),0) pending_cents
-                              FROM transactions t JOIN budget_items i ON i.id=t.category_id
+        totals = db.execute('''SELECT COALESCE(SUM(-t.allocation_cents),0) spent_cents,
+                              COALESCE(SUM(CASE WHEN t.pending=1 THEN -t.allocation_cents ELSE 0 END),0) pending_cents
+                              FROM budget_transaction_allocations t JOIN budget_items i ON i.id=t.allocation_item_id
                               AND i.household_id=t.household_id AND i.owner_id=t.owner_id AND i.scope=t.scope
                               WHERE t.household_id=? AND t.owner_id=? AND t.scope=? AND i.lineage_id=? AND substr(t.date,1,7)=?
                               AND t.income_entry_id IS NULL AND COALESCE(t.provider_role_override,t.provider_role)='ordinary'

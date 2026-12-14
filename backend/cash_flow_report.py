@@ -30,10 +30,10 @@ def build(db, identity, today: date, range_name: CashFlowRange) -> dict:
         params += (start.isoformat(),)
 
     rows = db.execute(f'''WITH activity AS (
-        SELECT t.amount_cents, i.id AS item_id, COALESCE(c.name,i.group_name) AS group_name,
+        SELECT t.allocation_cents AS amount_cents, i.id AS item_id, COALESCE(c.name,i.group_name) AS group_name,
                COALESCE(c.color,i.color) AS color
-        FROM transactions t
-        LEFT JOIN budget_items i ON i.id=t.category_id AND i.household_id=t.household_id
+        FROM budget_transaction_allocations t
+        LEFT JOIN budget_items i ON i.id=t.allocation_item_id AND i.household_id=t.household_id
             AND i.owner_id=t.owner_id AND i.scope=t.scope
         LEFT JOIN budget_categories c ON c.id=i.budget_category_id AND c.household_id=i.household_id
             AND c.owner_id=i.owner_id AND c.scope=i.scope

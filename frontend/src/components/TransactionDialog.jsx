@@ -3,6 +3,7 @@ import { Check, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { Button, Field, Modal } from "./ui.jsx";
 import { cents, today } from "../lib/format.js";
 import IncomeTransactionAssignment from "./IncomeTransactionAssignment.jsx";
+import TransactionSplitForm from "./TransactionSplitForm.jsx";
 
 export default function TransactionDialog({
   transaction,
@@ -74,6 +75,16 @@ export default function TransactionDialog({
   const [panelBusy, setPanelBusy] = useState(false);
   const [refreshRequired, setRefreshRequired] = useState(false);
   const [detailsDirty, setDetailsDirty] = useState(!!item?._draft);
+  const [splitOpen, setSplitOpen] = useState(false);
+  const hasSplit = !!item?.splits?.length;
+  const canSplit =
+    item?.id &&
+    item.amount_cents < 0 &&
+    !item.income_entry_id &&
+    !item.account_unavailable &&
+    (item.currency || "USD") === "USD" &&
+    currentRole === "ordinary";
+  const splitMonth = item?.date?.slice(0, 7) === month;
   const locked = busy || panelBusy;
   const retained =
     item?.account_id &&
@@ -144,7 +155,49 @@ export default function TransactionDialog({
       description="Keep the transaction details, income match and transfer treatment together."
       onClose={() => !locked && onClose()}
     >
+      {!splitOpen && (hasSplit || canSplit) && (
+        <div className="transaction-split-start">
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={locked || detailsDirty || refreshRequired || !splitMonth}
+            onClick={() => setSplitOpen(true)}
+          >
+            {hasSplit
+              ? `Edit split (${item.splits.length} items)`
+              : "Split among budget items"}
+          </Button>
+          {!splitMonth ? (
+            <p className="muted small">
+              Switch to the transaction’s month to edit its split.
+            </p>
+          ) : (
+            detailsDirty && (
+              <p className="muted small">
+                Save your transaction edits before splitting.
+              </p>
+            )
+          )}
+        </div>
+      )}
+      {splitOpen && (
+        <TransactionSplitForm
+          transaction={item}
+          groups={groups}
+          scope={scope}
+          onBusyChange={setPanelBusy}
+          onCancel={() => setSplitOpen(false)}
+          onSaved={(result) => {
+            onIncomeSaved(result);
+            setCategory(result.category_id ? String(result.category_id) : "");
+            setCategoryTouched(false);
+            setSplitOpen(false);
+            onChanged();
+          }}
+        />
+      )}
       <form
+        hidden={splitOpen}
         onChange={() => setDetailsDirty(true)}
         onSubmit={async (event) => {
           const values = Object.fromEntries(new FormData(event.currentTarget));
@@ -314,7 +367,12 @@ export default function TransactionDialog({
               applied.
             </p>
           )}
-          {type === "expense" ? (
+          {hasSplit ? (
+            <p className="income-assignment-note">
+              This transaction is split. To change budget assignments, edit the
+              split above.
+            </p>
+          ) : type === "expense" ? (
             <Field
               label="Budget item"
               help="Manual assignments are protected from rules."
@@ -385,6 +443,7 @@ export default function TransactionDialog({
             </p>
           )}
           {type === "expense" &&
+            !hasSplit &&
             currentRole === "ordinary" &&
             !item?.income_entry_id && (
               <>
@@ -406,7 +465,7 @@ export default function TransactionDialog({
                 )}
               </>
             )}
-          {item?.id && item.provider_role_override != null && (
+          {item?.id && !hasSplit && item.provider_role_override != null && (
             <Button
               type="button"
               variant="ghost"
@@ -460,35 +519,37 @@ export default function TransactionDialog({
           </Button>
         </div>
       </form>
-      {item?.id ? (
-        <IncomeTransactionAssignment
-          key={item.id}
-          transaction={item}
-          income={income}
-          scope={scope}
-          month={month}
-          busy={busy}
-          onBusyChange={setPanelBusy}
-          onRefreshRequiredChange={setRefreshRequired}
-          draftChanged={detailsDirty}
-          onSaved={(result) => {
-            if (result.income_entry_id) {
-              setType("income");
-              setCategory("");
-              setCategoryTouched(false);
-            }
-            onIncomeSaved(result);
-          }}
-          onChanged={onChanged}
-        />
-      ) : (
-        type === "income" && (
-          <p className="income-assignment-note">
-            Save the transaction, then match it to an existing payday or create
-            an income item.
-          </p>
-        )
-      )}
+      {!splitOpen &&
+        !hasSplit &&
+        (item?.id ? (
+          <IncomeTransactionAssignment
+            key={item.id}
+            transaction={item}
+            income={income}
+            scope={scope}
+            month={month}
+            busy={busy}
+            onBusyChange={setPanelBusy}
+            onRefreshRequiredChange={setRefreshRequired}
+            draftChanged={detailsDirty}
+            onSaved={(result) => {
+              if (result.income_entry_id) {
+                setType("income");
+                setCategory("");
+                setCategoryTouched(false);
+              }
+              onIncomeSaved(result);
+            }}
+            onChanged={onChanged}
+          />
+        ) : (
+          type === "income" && (
+            <p className="income-assignment-note">
+              Save the transaction, then match it to an existing payday or
+              create an income item.
+            </p>
+          )
+        ))}
     </Modal>
   );
 }

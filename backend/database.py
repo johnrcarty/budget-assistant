@@ -128,6 +128,19 @@ CREATE TABLE IF NOT EXISTS transactions (
     provider_role_override TEXT CHECK(provider_role_override IN ('ordinary','bank_transfer')),
     UNIQUE(household_id,owner_id,scope,external_id)
 );
+CREATE TABLE IF NOT EXISTS transaction_splits (
+    transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 9),
+    budget_item_id INTEGER NOT NULL,
+    -- Keep the ID in the saved receipt, but never reattach a deleted item's
+    -- allocation if SQLite later reuses the ID for an unrelated budget item.
+    live_item_id INTEGER REFERENCES budget_items(id) ON DELETE SET NULL,
+    amount_cents INTEGER NOT NULL CHECK(typeof(amount_cents)='integer' AND amount_cents>0),
+    PRIMARY KEY(transaction_id,position),
+    UNIQUE(transaction_id,budget_item_id),
+    CHECK(live_item_id IS NULL OR live_item_id=budget_item_id)
+);
+CREATE INDEX IF NOT EXISTS idx_transaction_splits_live_item ON transaction_splits(live_item_id);
 CREATE TABLE IF NOT EXISTS categorization_rules (
     condition_mode TEXT NOT NULL DEFAULT 'all' CHECK(condition_mode IN ('all','any')),
     extra_conditions TEXT NOT NULL DEFAULT '[]',
@@ -367,6 +380,8 @@ def initialize(path: str | Path) -> None:
             if name not in columns:
                 db.execute(f'ALTER TABLE transactions ADD COLUMN {name} {definition}')
         db.execute('CREATE INDEX IF NOT EXISTS idx_transaction_income_entry ON transactions(income_entry_id) WHERE income_entry_id IS NOT NULL')
+        from .transaction_splits import install_views
+        install_views(db)
         exclusion_columns = {row['name'] for row in db.execute('PRAGMA table_info(income_exclusions)')}
         for name, definition in (('version_id', 'INTEGER REFERENCES income_source_versions(id)'), ('scheduled_date', 'TEXT')):
             if name not in exclusion_columns:
